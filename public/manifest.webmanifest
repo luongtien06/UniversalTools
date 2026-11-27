@@ -1,0 +1,25 @@
+{
+  "name": "Universal Tools",
+  "short_name": "UniTools",
+  "description": "Nền tảng xử lý tài liệu và đa phương tiện trực tiếp trên trình duyệt - Bảo mật, Không máy chủ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "./icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

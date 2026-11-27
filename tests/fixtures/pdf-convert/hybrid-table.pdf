@@ -1,0 +1,42 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 335 >>
+stream
+0.8 w
+50 750 m 450 750 l S
+50 725 m 450 725 l S
+50 645 m 450 645 l S
+BT /F1 11 Tf
+60 735 Td (Quarter) Tj 140 0 Td (Revenue) Tj 140 0 Td (Expenses) Tj
+-280 -30 Td (Q1) Tj 140 0 Td (100000) Tj 140 0 Td (70000) Tj
+-280 -25 Td (Q2) Tj 140 0 Td (120000) Tj 140 0 Td (80000) Tj
+-280 -25 Td (Q3) Tj 140 0 Td (115000) Tj 140 0 Td (75000) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000247 00000 n 
+0000000317 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+703
+%%EOF

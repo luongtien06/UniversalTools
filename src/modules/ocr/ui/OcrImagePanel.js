@@ -1,0 +1,601 @@
+/**
+ * Universal Tools - Image OCR Panel (WP-2.3.5 Gate 4)
+ * Strictly lazy-loads ocrImageWorkflowService.js on user action.
+ * Zero static imports of workflow services, OcrEngineService, or Tesseract.js.
+ * Renders all OCR output strictly via .value / .textContent (never innerHTML).
+ */
+
+import { t } from '../../../i18n/index.js';
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function mapStatusKey(state) {
+  switch (state) {
+    case 'validating': return 'modules.ocr.common.statusValidating';
+    case 'ready': return 'modules.ocr.common.statusReady';
+    case 'processing': return 'modules.ocr.common.statusProcessing';
+    case 'cancelling': return 'modules.ocr.common.statusCancelling';
+    case 'completed': return 'modules.ocr.common.statusCompleted';
+    case 'completed_with_warnings': return 'modules.ocr.common.statusCompletedWarnings';
+    case 'cancelled': return 'modules.ocr.common.statusCancelled';
+    case 'failed': return 'modules.ocr.common.statusFailed';
+    default: return 'modules.ocr.common.statusIdle';
+  }
+}
+
+export function createImagePanelController(options = {}) {
+  const loadService = options.loadService || (async () => {
+    const mod = await import('../workflows/ocrImageWorkflowService.js');
+    return mod.ocrImageWorkflowService;
+  });
+
+  const uiState = {
+    service: null,
+    workflowState: 'idle',
+    language: 'vie',
+    fileMeta: null,
+    progressPct: 0,
+    progressMsg: '',
+    result: null,
+    showRawUncertain: false,
+    errorMsg: '',
+    warningMsg: '',
+    copied: false
+  };
+
+  let activeMountToken = 0;
+  let selectionSeq = 0;
+  let activeRoot = null;
+  let activeCleanup = null;
+
+  async function ensureService() {
+    if (!uiState.service) {
+      uiState.service = await loadService();
+    }
+    return uiState.service;
+  }
+
+  function renderHtml(hidden = false) {
+    return `
+      <section
+        id="ocr-panel-image"
+        class="ocr-panel"
+        role="tabpanel"
+        aria-labelledby="ocr-tab-image"
+        ${hidden ? 'hidden' : ''}
+      >
+        <div class="ocr-card">
+          <h2 class="ocr-panel-title">${t('modules.ocr.image.title')}</h2>
+          <p class="ocr-panel-desc">${t('modules.ocr.image.desc')}</p>
+
+          <input
+            id="ocr-img-file-input"
+            class="ocr-file-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            aria-label="${t('modules.ocr.image.selectFileBtn')}"
+          />
+
+          <div
+            id="ocr-img-dropzone"
+            class="ocr-dropzone"
+            role="button"
+            tabindex="0"
+            aria-label="${t('modules.ocr.image.dropzoneLabel')}"
+          >
+            <p class="ocr-dropzone-label">${t('modules.ocr.image.dropzoneLabel')}</p>
+            <p class="ocr-dropzone-hint">${t('modules.ocr.image.dropzoneHint')}</p>
+            <button type="button" id="ocr-img-select-btn" class="ocr-btn">
+              ${t('modules.ocr.image.selectFileBtn')}
+            </button>
+          </div>
+
+          <div id="ocr-img-preview-row" class="ocr-preview-row" hidden>
+            <div class="ocr-meta-text ocr-preview-meta">
+              <div>
+                <div id="ocr-img-file-info" class="ocr-meta-primary"></div>
+                <div id="ocr-img-dimensions"></div>
+              </div>
+              <button type="button" id="ocr-img-replace-btn" class="ocr-btn">
+                ${t('modules.ocr.image.replaceFileBtn')}
+              </button>
+            </div>
+            <div class="ocr-preview-stage">
+              <img id="ocr-img-preview" class="ocr-preview-img" alt="${t('modules.ocr.image.previewAlt')}" hidden />
+            </div>
+          </div>
+
+          <div class="ocr-controls-grid">
+            <div class="ocr-field">
+              <label for="ocr-img-lang" class="ocr-label">${t('modules.ocr.common.languageLabel')}</label>
+              <select id="ocr-img-lang" class="ocr-select">
+                <option value="vie" ${uiState.language === 'vie' ? 'selected' : ''}>${t('modules.ocr.common.langVie')}</option>
+                <option value="eng" ${uiState.language === 'eng' ? 'selected' : ''}>${t('modules.ocr.common.langEng')}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="ocr-actions">
+            <button type="button" id="ocr-img-start-btn" class="ocr-btn ocr-btn-primary" disabled>
+              ${t('modules.ocr.common.startBtn')}
+            </button>
+            <button type="button" id="ocr-img-cancel-btn" class="ocr-btn ocr-btn-danger" hidden>
+              ${t('modules.ocr.common.cancelBtn')}
+            </button>
+            <button type="button" id="ocr-img-retry-btn" class="ocr-btn" hidden>
+              ${t('modules.ocr.common.retryBtn')}
+            </button>
+            <button type="button" id="ocr-img-clear-btn" class="ocr-btn" hidden>
+              ${t('modules.ocr.common.clearBtn')}
+            </button>
+          </div>
+        </div>
+
+        <div class="ocr-status-box" aria-live="polite">
+          <div class="ocr-status-header">
+            <span id="ocr-img-status-text">${t(mapStatusKey(uiState.workflowState))}</span>
+            <span id="ocr-img-progress-pct">${uiState.progressPct}%</span>
+          </div>
+          <div class="ocr-progress-track" role="progressbar" aria-label="${t('modules.ocr.common.progressLabel')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${uiState.progressPct}" id="ocr-img-progress-track">
+            <div id="ocr-img-progress-bar" class="ocr-progress-bar" style="width: ${uiState.progressPct}%;"></div>
+          </div>
+          <div id="ocr-img-progress-msg" class="ocr-meta-text"></div>
+        </div>
+
+        <div id="ocr-img-error-banner" class="ocr-banner ocr-banner-error" role="alert" hidden></div>
+        <div id="ocr-img-warning-banner" class="ocr-banner ocr-banner-warning" role="status" hidden></div>
+
+        <div id="ocr-img-result-card" class="ocr-card" hidden>
+          <div class="ocr-status-header" style="margin-bottom: 0.65rem;">
+            <label for="ocr-img-result-text" class="ocr-panel-title" style="margin-bottom: 0;">${t('modules.ocr.common.resultTitle')}</label>
+            <span id="ocr-img-result-metrics" class="ocr-meta-text"></span>
+          </div>
+          <textarea
+            id="ocr-img-result-text"
+            class="ocr-textarea"
+            readonly
+            placeholder="${t('modules.ocr.common.resultPlaceholder')}"
+          ></textarea>
+          <div class="ocr-actions">
+            <button type="button" id="ocr-img-toggle-raw-btn" class="ocr-btn" hidden>
+              ${t('modules.ocr.common.toggleRawBtn')}
+            </button>
+            <button type="button" id="ocr-img-copy-btn" class="ocr-btn">
+              ${t('modules.ocr.common.copyBtn')}
+            </button>
+            <button type="button" id="ocr-img-export-btn" class="ocr-btn ocr-btn-primary">
+              ${t('modules.ocr.common.exportTxtBtn')}
+            </button>
+            <button type="button" id="ocr-img-export-pdf-btn" class="ocr-btn">
+              ${t('modules.ocr.common.exportPdfBtn')}
+            </button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function syncDom(mountToken) {
+    if (!activeRoot || mountToken !== activeMountToken) return;
+    const q = (sel) => activeRoot.querySelector(sel);
+
+    const previewRow = q('#ocr-img-preview-row');
+    const previewImg = q('#ocr-img-preview');
+    const fileInfoEl = q('#ocr-img-file-info');
+    const dimsEl = q('#ocr-img-dimensions');
+    const langSelect = q('#ocr-img-lang');
+    const startBtn = q('#ocr-img-start-btn');
+    const cancelBtn = q('#ocr-img-cancel-btn');
+    const retryBtn = q('#ocr-img-retry-btn');
+    const clearBtn = q('#ocr-img-clear-btn');
+    const statusText = q('#ocr-img-status-text');
+    const progressPct = q('#ocr-img-progress-pct');
+    const progressTrack = q('#ocr-img-progress-track');
+    const progressBar = q('#ocr-img-progress-bar');
+    const progressMsg = q('#ocr-img-progress-msg');
+    const errBanner = q('#ocr-img-error-banner');
+    const warnBanner = q('#ocr-img-warning-banner');
+    const resultCard = q('#ocr-img-result-card');
+    const resultTextarea = q('#ocr-img-result-text');
+    const resultMetrics = q('#ocr-img-result-metrics');
+    const copyBtn = q('#ocr-img-copy-btn');
+
+    const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
+    const hasFile = Boolean(uiState.fileMeta);
+    const hasResult = Boolean(uiState.result);
+
+    if (langSelect) {
+      langSelect.value = uiState.language;
+      langSelect.disabled = isBusy;
+    }
+
+    const dropzone = q('#ocr-img-dropzone');
+    const replaceBtn = q('#ocr-img-replace-btn');
+    if (dropzone) {
+      dropzone.hidden = hasFile;
+    }
+    if (replaceBtn) {
+      replaceBtn.disabled = isBusy;
+    }
+
+    if (previewRow) {
+      previewRow.hidden = !hasFile;
+      if (hasFile) {
+        if (previewImg) {
+          if (uiState.fileMeta.objectUrl) {
+            if (previewImg.src !== uiState.fileMeta.objectUrl) {
+              previewImg.src = uiState.fileMeta.objectUrl;
+            }
+            previewImg.hidden = false;
+          } else {
+            previewImg.removeAttribute?.('src');
+            previewImg.hidden = true;
+          }
+        }
+        if (fileInfoEl) {
+          fileInfoEl.textContent = t('modules.ocr.common.fileInfo', {
+            name: uiState.fileMeta.fileName || 'image',
+            size: formatBytes(uiState.fileMeta.sizeBytes)
+          });
+        }
+        if (dimsEl) {
+          dimsEl.textContent = t('modules.ocr.image.metaDimensions', {
+            width: uiState.fileMeta.width,
+            height: uiState.fileMeta.height,
+            mp: uiState.fileMeta.megapixels
+          });
+        }
+      } else {
+        if (previewImg) {
+          previewImg.removeAttribute?.('src');
+          previewImg.hidden = true;
+        }
+        if (fileInfoEl) fileInfoEl.textContent = '';
+        if (dimsEl) dimsEl.textContent = '';
+      }
+    }
+
+    const selectBtn = q('#ocr-img-select-btn');
+    if (selectBtn) selectBtn.disabled = isBusy;
+    if (startBtn) startBtn.disabled = !hasFile || isBusy;
+    if (cancelBtn) cancelBtn.hidden = uiState.workflowState !== 'processing';
+    if (retryBtn) retryBtn.hidden = !(hasFile && (uiState.workflowState === 'failed' || uiState.workflowState === 'cancelled'));
+    if (clearBtn) clearBtn.hidden = !(hasFile || hasResult || uiState.errorMsg);
+
+    if (statusText) statusText.textContent = t(mapStatusKey(uiState.workflowState));
+    if (progressPct) progressPct.textContent = `${uiState.progressPct}%`;
+    if (progressTrack) progressTrack.setAttribute('aria-valuenow', String(uiState.progressPct));
+    if (progressBar) progressBar.style.width = `${uiState.progressPct}%`;
+    if (progressMsg) progressMsg.textContent = uiState.progressMsg;
+
+    if (errBanner) {
+      errBanner.hidden = !uiState.errorMsg;
+      errBanner.textContent = uiState.errorMsg;
+    }
+    if (warnBanner) {
+      warnBanner.hidden = !uiState.warningMsg;
+      warnBanner.textContent = uiState.warningMsg;
+    }
+
+    if (resultCard) {
+      resultCard.hidden = !hasResult;
+      if (hasResult) {
+        const cls = uiState.result.classification || 'OCR_SUCCESS';
+        const rawText = uiState.result.rawText ?? uiState.result.text ?? '';
+        const displayText = uiState.result.previewText ?? uiState.result.processedText ?? uiState.result.text ?? '';
+        const canInspectRaw = Boolean(uiState.result.hasUncertainText && rawText.trim().length > 0 && displayText !== rawText.trim());
+        const shownText = (canInspectRaw && uiState.showRawUncertain) ? rawText : displayText;
+
+        if (resultTextarea) resultTextarea.value = shownText;
+
+        const toggleRawBtn = q('#ocr-img-toggle-raw-btn');
+        if (toggleRawBtn) {
+          toggleRawBtn.hidden = !canInspectRaw;
+          toggleRawBtn.textContent = uiState.showRawUncertain
+            ? t('modules.ocr.common.hideRawBtn')
+            : t('modules.ocr.common.toggleRawBtn');
+        }
+
+        if (resultMetrics) {
+          const classLabelKey = cls === 'NO_TEXT_DETECTED'
+            ? 'modules.ocr.common.classNoText'
+            : cls === 'LOW_CONFIDENCE'
+              ? 'modules.ocr.common.classLowConfidence'
+              : cls === 'OCR_PARTIAL'
+                ? 'modules.ocr.common.classPartial'
+                : 'modules.ocr.common.classSuccess';
+          const baseMetrics = t('modules.ocr.image.confidence', {
+            value: uiState.result.confidence ?? 0,
+            ms: uiState.result.durationMs ?? 0
+          });
+          resultMetrics.textContent = `${t(classLabelKey)} • ${baseMetrics}`;
+        }
+      }
+    }
+
+    if (copyBtn) {
+      copyBtn.textContent = uiState.copied
+        ? t('modules.ocr.common.copiedBtn')
+        : t('modules.ocr.common.copyBtn');
+    }
+  }
+
+  async function handleFileSelection(file, mountToken) {
+    if (!file) return;
+    const seq = ++selectionSeq;
+    uiState.errorMsg = '';
+    uiState.warningMsg = '';
+    uiState.copied = false;
+
+    const svc = await ensureService();
+    if (seq !== selectionSeq || mountToken !== activeMountToken) return;
+    try {
+      const meta = await svc.selectImageFile(file, {
+        onStateChange: (nextState) => {
+          if (seq !== selectionSeq || mountToken !== activeMountToken) return;
+          uiState.workflowState = nextState;
+          syncDom(mountToken);
+        }
+      });
+      if (seq !== selectionSeq || mountToken !== activeMountToken) return;
+      uiState.fileMeta = meta;
+      uiState.result = null;
+      uiState.showRawUncertain = false;
+      uiState.progressPct = 0;
+      uiState.progressMsg = '';
+      syncDom(mountToken);
+    } catch (err) {
+      if (seq !== selectionSeq || mountToken !== activeMountToken) return;
+      uiState.errorMsg = err?.message || String(err);
+      // Preserve existing valid fileMeta if replacement failed validation; otherwise remain in empty state
+      const snap = svc.getState();
+      if (snap.fileMeta) {
+        uiState.fileMeta = snap.fileMeta;
+      } else {
+        uiState.fileMeta = null;
+      }
+      syncDom(mountToken);
+    }
+  }
+
+  async function handleStartOrRetry(isRetry, mountToken) {
+    if (uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling') {
+      return;
+    }
+    uiState.errorMsg = '';
+    uiState.warningMsg = '';
+    uiState.copied = false;
+    uiState.progressPct = 0;
+    uiState.progressMsg = '';
+    syncDom(mountToken);
+
+    const svc = await ensureService();
+    const runOpts = {
+      languages: uiState.language,
+      onStateChange: (nextState) => {
+        uiState.workflowState = nextState;
+        syncDom(mountToken);
+      },
+      onProgress: (ev) => {
+        const pct = Math.round((ev?.progress || 0) * 100);
+        uiState.progressPct = Math.max(uiState.progressPct, Math.min(100, pct));
+        uiState.progressMsg = ev?.message || '';
+        syncDom(mountToken);
+      }
+    };
+
+    try {
+      const res = isRetry
+        ? await svc.retryImageOcr(runOpts)
+        : await svc.runImageOcr(null, runOpts);
+
+      uiState.result = res;
+      uiState.progressPct = 100;
+      uiState.warningMsg = Array.isArray(res.warnings) && res.warnings.length > 0
+        ? res.warnings.join(' ')
+        : '';
+      syncDom(mountToken);
+    } catch (err) {
+      if (err?.code === 'OCR_TASK_CANCELLED') {
+        uiState.workflowState = 'cancelled';
+        uiState.errorMsg = '';
+      } else {
+        uiState.errorMsg = err?.message || String(err);
+      }
+      syncDom(mountToken);
+    }
+  }
+
+  function bindEvents(root) {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+
+    activeMountToken += 1;
+    const mountToken = activeMountToken;
+    activeRoot = root;
+
+    const ac = new AbortController();
+    const { signal } = ac;
+    const q = (sel) => root.querySelector(sel);
+
+    const dropzone = q('#ocr-img-dropzone');
+    const selectBtn = q('#ocr-img-select-btn');
+    const replaceBtn = q('#ocr-img-replace-btn');
+    const fileInput = q('#ocr-img-file-input');
+    const langSelect = q('#ocr-img-lang');
+    const startBtn = q('#ocr-img-start-btn');
+    const cancelBtn = q('#ocr-img-cancel-btn');
+    const retryBtn = q('#ocr-img-retry-btn');
+    const clearBtn = q('#ocr-img-clear-btn');
+    const copyBtn = q('#ocr-img-copy-btn');
+    const exportBtn = q('#ocr-img-export-btn');
+    const exportPdfBtn = q('#ocr-img-export-pdf-btn');
+    const toggleRawBtn = q('#ocr-img-toggle-raw-btn');
+
+    const openFilePicker = () => {
+      const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
+      if (isBusy || !fileInput) return;
+      fileInput.click();
+    };
+
+    // Prevent synthetic fileInput.click() from bubbling back up to dropzone and re-triggering click
+    fileInput?.addEventListener('click', (e) => {
+      e.stopPropagation();
+    }, { signal });
+
+    selectBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openFilePicker();
+    }, { signal });
+
+    replaceBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openFilePicker();
+    }, { signal });
+
+    dropzone?.addEventListener('click', (e) => {
+      if (e.target === fileInput || e.target?.closest?.('#ocr-img-select-btn')) return;
+      openFilePicker();
+    }, { signal });
+
+    dropzone?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openFilePicker();
+      }
+    }, { signal });
+
+    dropzone?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    }, { signal });
+
+    dropzone?.addEventListener('dragleave', () => {
+      dropzone.classList.remove('is-dragover');
+    }, { signal });
+
+    dropzone?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleFileSelection(file, mountToken);
+    }, { signal });
+
+    fileInput?.addEventListener('change', (e) => {
+      const file = e.target?.files?.[0];
+      // Reset input value so selecting the same file twice always dispatches change
+      try { e.target.value = ''; } catch {}
+      if (file) handleFileSelection(file, mountToken);
+    }, { signal });
+
+    langSelect?.addEventListener('change', (e) => {
+      const val = e.target?.value;
+      if (val === 'vie' || val === 'eng') {
+        uiState.language = val;
+      }
+    }, { signal });
+
+    startBtn?.addEventListener('click', () => handleStartOrRetry(false, mountToken), { signal });
+    retryBtn?.addEventListener('click', () => handleStartOrRetry(true, mountToken), { signal });
+
+    cancelBtn?.addEventListener('click', async () => {
+      if (!uiState.service) return;
+      await uiState.service.cancelImageOcr(null, (nextState) => {
+        uiState.workflowState = nextState;
+        syncDom(mountToken);
+      });
+    }, { signal });
+
+    clearBtn?.addEventListener('click', async () => {
+      if (uiState.service) {
+        await uiState.service.clear((nextState) => {
+          uiState.workflowState = nextState;
+        });
+      }
+      uiState.workflowState = 'idle';
+      uiState.fileMeta = null;
+      uiState.result = null;
+      uiState.progressPct = 0;
+      uiState.progressMsg = '';
+      uiState.errorMsg = '';
+      uiState.warningMsg = '';
+      uiState.copied = false;
+      if (fileInput) fileInput.value = '';
+      syncDom(mountToken);
+    }, { signal });
+
+    copyBtn?.addEventListener('click', async () => {
+      const textToCopy = resultTextarea?.value ?? uiState.result?.previewText ?? uiState.result?.text ?? '';
+      if (!textToCopy) return;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(textToCopy.normalize('NFC'));
+        }
+        uiState.copied = true;
+        syncDom(mountToken);
+      } catch {
+        uiState.errorMsg = t('modules.ocr.common.copyFailed');
+        syncDom(mountToken);
+      }
+    }, { signal });
+
+    toggleRawBtn?.addEventListener('click', () => {
+      uiState.showRawUncertain = !uiState.showRawUncertain;
+      syncDom(mountToken);
+    }, { signal });
+
+    exportBtn?.addEventListener('click', async () => {
+      if (!uiState.result) return;
+      const svc = await ensureService();
+      try {
+        svc.exportResultAsTxt(uiState.result);
+      } catch (err) {
+        uiState.errorMsg = err?.message || String(err);
+        syncDom(mountToken);
+      }
+    }, { signal });
+
+    exportPdfBtn?.addEventListener('click', async () => {
+      if (!uiState.result) return;
+      const svc = await ensureService();
+      try {
+        await svc.exportResultAsPdf(uiState.result, {
+          includeRawOnUncertain: uiState.showRawUncertain
+        });
+      } catch (err) {
+        uiState.errorMsg = err?.message || String(err);
+        syncDom(mountToken);
+      }
+    }, { signal });
+
+    activeCleanup = () => {
+      ac.abort();
+      activeMountToken += 1;
+      activeRoot = null;
+    };
+
+    syncDom(mountToken);
+    return activeCleanup;
+  }
+
+  function unmount() {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+  }
+
+  return {
+    renderHtml,
+    bindEvents,
+    unmount,
+    getUiState: () => ({ ...uiState })
+  };
+}

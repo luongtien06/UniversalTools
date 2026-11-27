@@ -1,0 +1,64 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Length 251 >>
+stream
+0.5 w
+50 750 m 450 750 l S
+50 720 m 450 720 l S
+50 690 m 450 690 l S
+50 690 m 50 750 l S
+200 690 m 200 750 l S
+450 690 m 450 750 l S
+BT /F1 11 Tf
+60 730 Td (Item Code) Tj 160 0 Td (Item Name) Tj
+-160 -30 Td (ITM-01) Tj 160 0 Td (Monitor 27 inch) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Length 255 >>
+stream
+0.5 w
+50 750 m 450 750 l S
+50 720 m 450 720 l S
+50 690 m 450 690 l S
+50 690 m 50 750 l S
+200 690 m 200 750 l S
+450 690 m 450 750 l S
+BT /F1 11 Tf
+60 730 Td (Item Code) Tj 160 0 Td (Item Name) Tj
+-160 -30 Td (ITM-02) Tj 160 0 Td (USB Docking Station) Tj
+ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000253 00000 n 
+0000000379 00000 n 
+0000000449 00000 n 
+0000000751 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1057
+%%EOF

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Universal Tools - Chuyển hướng</title>
+  <script>
+    // GitHub Pages SPA single page app redirect script
+    // Converts path to query parameter so index.html can restore the route
+    var pathSegmentsToKeep = 1; // repository name in https://username.github.io/repo-name/
+    var l = window.location;
+    var path = l.pathname.slice(1).split('/');
+    // Check if running on user.github.io/repo-name/
+    var isGitHubPages = l.hostname.indexOf('github.io') > -1;
+    var repoPrefix = isGitHubPages && path.length > 0 ? '/' + path[0] : '';
+    var targetPath = isGitHubPages ? path.slice(pathSegmentsToKeep).join('/') : path.join('/');
+
+    var newUrl = l.protocol + '//' + l.host + repoPrefix + '/?' +
+      'p=' + encodeURIComponent(targetPath) +
+      (l.search ? '&q=' + encodeURIComponent(l.search.slice(1)) : '') +
+      l.hash;
+
+    window.location.replace(newUrl);
+  </script>
+</head>
+<body style="background: #0f172a; color: #94a3b8; font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0;">
+  <p>Đang chuyển hướng về ứng dụng Universal Tools...</p>
+</body>
+</html>
