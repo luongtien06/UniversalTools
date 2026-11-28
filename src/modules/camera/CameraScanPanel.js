@@ -12,7 +12,7 @@
 import { t } from '../../i18n/index.js';
 import { CameraStreamController, validateCapturedFrame } from './cameraStreamController.js';
 import { CameraSessionService, CAMERA_OCR_STATUS } from './cameraSessionService.js';
-import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
+import { mobileExportManager, shouldShowInlineRetry } from '../../shared/export/mobileExportManager.js';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -52,6 +52,8 @@ export function createCameraPanelController(options = {}) {
     cameraActive: false,
     cameraReady: false,
     cameraStarting: false,
+    selectionOpen: false,
+    stagedFrame: null,
     streamWidth: 0,
     streamHeight: 0,
     language: 'vie',
@@ -83,18 +85,21 @@ export function createCameraPanelController(options = {}) {
           <h2 class="ocr-panel-title">${t('modules.ocr.camera.title')}</h2>
           <p class="ocr-panel-desc">${t('modules.ocr.camera.desc')}</p>
 
-          <div class="cam-stepper" aria-label="${t('modules.ocr.camera.workflowLabel')}">
-            <span class="cam-step" data-step="camera">1. ${t('modules.ocr.camera.stepCamera')}</span>
-            <span class="cam-step" data-step="preview">2. ${t('modules.ocr.camera.stepPreview')}</span>
-            <span class="cam-step" data-step="ocr">3. ${t('modules.ocr.camera.stepOcr')}</span>
-            <span class="cam-step" data-step="export">4. ${t('modules.ocr.camera.stepExport')}</span>
-          </div>
-
-          <div class="ocr-actions" style="margin-top: 0.75rem;">
-            <button type="button" class="ocr-btn ocr-btn-primary" id="cam-btn-start">${t('modules.ocr.camera.openCameraBtn')}</button>
-            <button type="button" class="ocr-btn ocr-btn-primary" id="cam-btn-capture" hidden disabled>${t('modules.ocr.camera.captureBtn')}</button>
-            <button type="button" class="ocr-btn" id="cam-btn-stop" hidden>${t('modules.ocr.camera.stopCameraBtn')}</button>
-            <button type="button" class="ocr-btn" id="cam-btn-choose-photo">${t('modules.ocr.camera.choosePhotoBtn')}</button>
+          <div
+            id="cam-dropzone"
+            class="ocr-dropzone ocr-dropzone-unified"
+            role="button"
+            tabindex="0"
+            aria-label="${t('modules.ocr.camera.dropzoneLabel')}"
+          >
+            <p class="ocr-dropzone-label">${t('modules.ocr.camera.dropzoneLabel')}</p>
+            <p class="ocr-dropzone-hint">${t('modules.ocr.camera.dropzoneHint')}</p>
+            <div id="cam-input-selection" class="ocr-input-selection" hidden>
+              <div class="ocr-input-selection-actions">
+                <button type="button" class="ocr-btn ocr-btn-primary" id="cam-btn-choose-photo">${t('modules.ocr.camera.choosePhotoBtn')}</button>
+                <button type="button" class="ocr-btn" id="cam-btn-start">${t('modules.ocr.camera.openCameraBtn')}</button>
+              </div>
+            </div>
           </div>
 
           <div id="cam-video-wrap" class="cam-video-wrap" hidden>
@@ -102,6 +107,21 @@ export function createCameraPanelController(options = {}) {
               <span id="cam-stream-badge" class="cam-stream-badge">${t('modules.ocr.camera.streamWaiting')}</span>
             </div>
             <video id="cam-video" class="cam-video" autoplay playsinline muted></video>
+            <div class="ocr-actions ocr-camera-stage-actions">
+              <button type="button" class="ocr-btn ocr-btn-primary" id="cam-btn-capture" hidden disabled>${t('modules.ocr.camera.captureBtn')}</button>
+              <button type="button" class="ocr-btn" id="cam-btn-stop" hidden>${t('modules.ocr.camera.stopCameraBtn')}</button>
+            </div>
+          </div>
+
+          <div id="cam-staging-wrap" class="ocr-captured-review" hidden>
+            <p class="ocr-meta-text">${t('modules.ocr.camera.stagingReviewHint')}</p>
+            <div class="cam-image-stage">
+              <img id="cam-staging-img" class="cam-preview-image" alt="${t('modules.ocr.camera.imagePreviewAlt')}" hidden />
+            </div>
+            <div class="ocr-actions ocr-camera-stage-actions">
+              <button type="button" class="ocr-btn ocr-btn-primary" id="cam-btn-confirm-capture">${t('modules.ocr.camera.confirmCaptureBtn')}</button>
+              <button type="button" class="ocr-btn" id="cam-btn-staging-retake">${t('modules.ocr.camera.retakeBtn')}</button>
+            </div>
           </div>
 
           <div id="cam-status" class="ocr-meta-text" style="margin-top: 0.75rem;" aria-live="polite"></div>
@@ -223,6 +243,8 @@ export function createCameraPanelController(options = {}) {
     // Camera controls & initial capture card visibility
     // Hide the empty capture card once an image is selected (unless live camera is active)
     const captureCard = q('#cam-capture-card');
+    const camDropzone = q('#cam-dropzone');
+    const camInputSelection = q('#cam-input-selection');
     const btnStart = q('#cam-btn-start');
     const btnCapture = q('#cam-btn-capture');
     const btnStop = q('#cam-btn-stop');
@@ -230,12 +252,30 @@ export function createCameraPanelController(options = {}) {
     const btnReplacePhoto = q('#cam-btn-replace-photo');
     const videoWrap = q('#cam-video-wrap');
     const streamBadge = q('#cam-stream-badge');
+    const stagingWrap = q('#cam-staging-wrap');
+    const stagingImg = q('#cam-staging-img');
+    const hasStaged = Boolean(uiState.stagedFrame);
 
     if (captureCard) captureCard.hidden = hasCapture && !uiState.cameraActive;
+    if (hasStaged && captureCard) captureCard.hidden = false;
+    if (camDropzone) camDropzone.hidden = uiState.cameraActive || hasStaged;
+    if (camInputSelection) camInputSelection.hidden = !uiState.selectionOpen || uiState.cameraActive || hasStaged;
     if (btnStart) btnStart.disabled = uiState.cameraStarting || uiState.busyOcr || uiState.busyExport;
     if (btnChoosePhoto) btnChoosePhoto.disabled = isBusy;
     if (btnReplacePhoto) btnReplacePhoto.disabled = isBusy;
     if (videoWrap) videoWrap.hidden = !uiState.cameraActive;
+    if (stagingWrap) stagingWrap.hidden = !hasStaged;
+    if (stagingImg) {
+      if (hasStaged && uiState.stagedFrame?.previewUrl) {
+        if (stagingImg.getAttribute?.('src') !== uiState.stagedFrame.previewUrl) {
+          stagingImg.src = uiState.stagedFrame.previewUrl;
+        }
+        stagingImg.hidden = false;
+      } else {
+        stagingImg.removeAttribute?.('src');
+        stagingImg.hidden = true;
+      }
+    }
     if (btnCapture) {
       btnCapture.hidden = !uiState.cameraActive;
       btnCapture.disabled = !uiState.cameraReady || uiState.busyOcr || uiState.busyExport;
@@ -262,9 +302,9 @@ export function createCameraPanelController(options = {}) {
       warnBanner.textContent = effectiveWarning;
     }
 
-    // Workspace visibility
+    // Workspace visibility (shown only after capture is confirmed!)
     const workspace = q('#cam-workspace');
-    if (workspace) workspace.hidden = !hasCapture;
+    if (workspace) workspace.hidden = !hasCapture || hasStaged;
 
     // Preview switcher + explicit pane visibility sync (Split View, Captured Image View, Text View)
     const grid = q('#cam-preview-grid');
@@ -616,9 +656,12 @@ export function createCameraPanelController(options = {}) {
         filename = res?.filename || filename;
       }
 
-      uiState.exportCanRetry = !delivery?.saveConfirmed;
+      uiState.exportCanRetry = shouldShowInlineRetry(delivery);
       if (delivery?.status === 'EXPORT_FAILED') {
         uiState.errorMsg = delivery.message || t('export.failed');
+      } else if (delivery?.restrictedWebView) {
+        uiState.warningMsg = delivery.message;
+        uiState.statusMsg = delivery.message;
       } else {
         uiState.statusMsg = delivery?.message
           ? `${filename} — ${delivery.message}`
@@ -642,9 +685,34 @@ export function createCameraPanelController(options = {}) {
     const q = (sel) => rootEl.querySelector(sel);
 
     const videoEl = q('#cam-video');
+    const stagingWrapEl = q('#cam-staging-wrap');
 
-    q('#cam-btn-start')?.addEventListener('click', async () => {
+    const clearStagedFrame = () => {
+      if (uiState.stagedFrame?.previewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(uiState.stagedFrame.previewUrl); } catch {}
+      }
+      uiState.stagedFrame = null;
+    };
+
+    const commitCapturedFrame = (frame) => {
+      if (uiState.retakePending) {
+        session.replaceActivePage(frame);
+        uiState.retakePending = false;
+      } else {
+        session.addPage(frame);
+      }
+      uiState.progressPct = 0;
+      uiState.progressMsg = '';
+      uiState.statusMsg = t('modules.ocr.camera.capturedStatus', {
+        count: session.getPages().length,
+        width: frame.width,
+        height: frame.height
+      });
+    };
+
+    const startCameraStream = async () => {
       if (uiState.cameraStarting) return;
+      clearStagedFrame();
       uiState.cameraStarting = true;
       uiState.errorMsg = '';
       uiState.statusMsg = t('modules.ocr.camera.startingCamera');
@@ -665,6 +733,25 @@ export function createCameraPanelController(options = {}) {
         uiState.cameraStarting = false;
         syncDom();
       }
+    };
+
+    q('#cam-dropzone')?.addEventListener('click', (e) => {
+      if (e.target?.closest?.('#cam-btn-choose-photo') || e.target?.closest?.('#cam-btn-start')) return;
+      uiState.selectionOpen = true;
+      syncDom();
+    }, { signal });
+
+    q('#cam-dropzone')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        uiState.selectionOpen = true;
+        syncDom();
+      }
+    }, { signal });
+
+    q('#cam-btn-start')?.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      return startCameraStream();
     }, { signal });
 
     q('#cam-btn-capture')?.addEventListener('click', async () => {
@@ -674,23 +761,40 @@ export function createCameraPanelController(options = {}) {
       uiState.showRawOcr = false;
       try {
         const frame = await camera.captureFrame();
-        if (uiState.retakePending) {
-          session.replaceActivePage(frame);
-          uiState.retakePending = false;
+        camera.stop();
+        uiState.cameraActive = false;
+        uiState.cameraReady = false;
+
+        // If #cam-staging-wrap exists in DOM, require explicit "Xác nhận" before committing to OCR workspace!
+        if (stagingWrapEl) {
+          clearStagedFrame();
+          let previewUrl = '';
+          if (frame.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            try { previewUrl = URL.createObjectURL(frame.blob); } catch {}
+          }
+          uiState.stagedFrame = { ...frame, previewUrl };
+          uiState.statusMsg = t('modules.ocr.camera.stagingReviewHint');
         } else {
-          session.addPage(frame);
+          commitCapturedFrame(frame);
         }
-        uiState.progressPct = 0;
-        uiState.progressMsg = '';
-        uiState.statusMsg = t('modules.ocr.camera.capturedStatus', {
-          count: session.getPages().length,
-          width: frame.width,
-          height: frame.height
-        });
       } catch (err) {
         uiState.errorMsg = err?.message || String(err);
       }
       syncDom();
+    }, { signal });
+
+    q('#cam-btn-confirm-capture')?.addEventListener('click', () => {
+      if (!uiState.stagedFrame) return;
+      const frame = { ...uiState.stagedFrame };
+      delete frame.previewUrl;
+      clearStagedFrame();
+      commitCapturedFrame(frame);
+      syncDom();
+    }, { signal });
+
+    q('#cam-btn-staging-retake')?.addEventListener('click', () => {
+      clearStagedFrame();
+      return startCameraStream();
     }, { signal });
 
     q('#cam-btn-stop')?.addEventListener('click', () => {
@@ -899,6 +1003,11 @@ export function createCameraPanelController(options = {}) {
    */
   function unmount() {
     camera.stop();
+    if (uiState.stagedFrame?.previewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(uiState.stagedFrame.previewUrl); } catch {}
+    }
+    uiState.stagedFrame = null;
+    uiState.selectionOpen = false;
     uiState.cameraActive = false;
     uiState.cameraReady = false;
     uiState.cameraStarting = false;

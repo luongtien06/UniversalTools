@@ -6,7 +6,7 @@
  */
 
 import { t } from '../../../i18n/index.js';
-import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
+import { mobileExportManager, shouldShowInlineRetry } from '../../../shared/export/mobileExportManager.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -146,10 +146,6 @@ export function createDocxPreviewPanelController(options = {}) {
             <button type="button" class="doc-btn doc-btn-primary" id="docx-prev-select-btn">${t('modules.document.docxPreviewPdf.selectFileBtn')}</button>
           </div>
 
-          <div class="doc-banner doc-banner-warning doc-print-disclaimer" id="docx-prev-disclaimer">
-            ${escapeHtml(t('modules.document.docxPreviewPdf.printDisclaimer'))}
-          </div>
-
           <div class="doc-meta-box" id="docx-prev-meta" hidden>
             <div class="doc-meta-primary" id="docx-prev-file-name"></div>
             <div class="doc-meta-secondary" id="docx-prev-file-stats"></div>
@@ -165,8 +161,7 @@ export function createDocxPreviewPanelController(options = {}) {
           <div class="doc-actions">
             <button type="button" class="doc-btn doc-btn-primary" id="docx-prev-export-pdf-btn" disabled>${t('modules.document.docxPreviewPdf.exportPdfBtn')}</button>
             <button type="button" class="doc-btn" id="docx-prev-retry-export-btn" hidden>${t('export.retryBtn')}</button>
-            <button type="button" class="doc-btn" id="docx-prev-render-btn" disabled>${t('modules.document.docxPreviewPdf.renderBtn')}</button>
-            <button type="button" class="doc-btn" id="docx-prev-print-btn" hidden>${t('modules.document.docxPreviewPdf.printBtn')}</button>
+            <button type="button" class="doc-btn" id="docx-prev-render-btn" hidden disabled>${t('modules.document.docxPreviewPdf.renderBtn')}</button>
             <button type="button" class="doc-btn" id="docx-prev-cancel-btn" hidden>${t('actions.cancel')}</button>
             <button type="button" class="doc-btn" id="docx-prev-clear-btn" disabled>${t('modules.document.docxPreviewPdf.clearBtn')}</button>
           </div>
@@ -224,7 +219,6 @@ export function createDocxPreviewPanelController(options = {}) {
     const retryExportBtn = rootEl.querySelector('#docx-prev-retry-export-btn');
     const renderBtn = rootEl.querySelector('#docx-prev-render-btn');
     const cancelBtn = rootEl.querySelector('#docx-prev-cancel-btn');
-    const printBtn = rootEl.querySelector('#docx-prev-print-btn');
     const clearBtn = rootEl.querySelector('#docx-prev-clear-btn');
     const feedbackEl = rootEl.querySelector('#docx-prev-feedback');
     const pageCountEl = rootEl.querySelector('#docx-prev-page-count');
@@ -273,9 +267,12 @@ export function createDocxPreviewPanelController(options = {}) {
       retryExportBtn.hidden = !(state.selectedFile && state.canRetryPdfExport);
       retryExportBtn.disabled = isBusy;
     }
-    if (renderBtn) renderBtn.disabled = !state.selectedFile || isBusy;
+    if (renderBtn) {
+      // Never show a second preview button while preview is already rendered or auto-preview is active without error
+      renderBtn.hidden = !state.selectedFile || Boolean(state.preview) || (autoPreview && !state.error && state.status !== 'cancelled');
+      renderBtn.disabled = !state.selectedFile || isBusy;
+    }
     if (cancelBtn) cancelBtn.hidden = !isPreviewBusy;
-    if (printBtn) printBtn.hidden = !state.preview || isBusy;
     if (clearBtn) clearBtn.disabled = (!state.selectedFile && !state.preview && !state.error) || isBusy;
 
     if (feedbackEl) {
@@ -284,7 +281,8 @@ export function createDocxPreviewPanelController(options = {}) {
         parts.push(`<div class="doc-banner doc-banner-error" role="alert">${escapeHtml(state.error)}</div>`);
       }
       if (state.exportNotice) {
-        parts.push(`<div class="doc-banner doc-banner-success" role="status">${escapeHtml(state.exportNotice)}</div>`);
+        const bannerTone = state.exportRestricted ? 'doc-banner-warning' : 'doc-banner-success';
+        parts.push(`<div class="doc-banner ${bannerTone}" role="status">${escapeHtml(state.exportNotice)}</div>`);
       }
       if (state.warnings.length > 0) {
         parts.push(
@@ -593,11 +591,14 @@ export function createDocxPreviewPanelController(options = {}) {
         state = {
           ...state,
           isExportingPdf: false,
-          canRetryPdfExport: !delivery?.saveConfirmed,
+          canRetryPdfExport: shouldShowInlineRetry(delivery),
+          exportRestricted: Boolean(delivery?.restrictedWebView),
           status: prevPreview ? 'preview_ready' : 'ready',
           progress: 100,
           statusMessage: '',
-          exportNotice: `${cachedRes.filename} (${cachedRes.pageCount} trang, ${formatBytes(cachedRes.size)})${deliveryNote}`,
+          exportNotice: delivery?.restrictedWebView
+            ? delivery.message
+            : `${cachedRes.filename} (${cachedRes.pageCount} trang, ${formatBytes(cachedRes.size)})${deliveryNote}`,
           preview: prevPreview,
           error: delivery?.status === 'EXPORT_FAILED' ? (delivery.message || t('export.failed')) : null
         };
@@ -654,11 +655,14 @@ export function createDocxPreviewPanelController(options = {}) {
       state = {
         ...state,
         isExportingPdf: false,
-        canRetryPdfExport: !res.exportDelivery?.saveConfirmed,
+        canRetryPdfExport: shouldShowInlineRetry(res.exportDelivery),
+        exportRestricted: Boolean(res.exportDelivery?.restrictedWebView),
         status: prevPreview ? 'preview_ready' : 'ready',
         progress: 100,
         statusMessage: '',
-        exportNotice: `${res.filename} (${res.pageCount} trang, ${formatBytes(res.size)})${deliveryNote}`,
+        exportNotice: res.exportDelivery?.restrictedWebView
+          ? res.exportDelivery.message
+          : `${res.filename} (${res.pageCount} trang, ${formatBytes(res.size)})${deliveryNote}`,
         preview: prevPreview,
         warnings,
         error: null
@@ -678,16 +682,6 @@ export function createDocxPreviewPanelController(options = {}) {
     syncUi();
   }
 
-  function handlePrint() {
-    if (!state.preview || !serviceInstance) return;
-    try {
-      serviceInstance.printPreview(state.preview);
-    } catch (err) {
-      state = { ...state, status: mapErrorToState(err?.code), error: err?.message || String(err) };
-      syncUi();
-    }
-  }
-
   function bindEvents(container) {
     clearListeners();
     rootEl = container?.querySelector?.('#docx-preview-panel') || container;
@@ -700,7 +694,6 @@ export function createDocxPreviewPanelController(options = {}) {
     const retryExportBtn = rootEl.querySelector('#docx-prev-retry-export-btn');
     const renderBtn = rootEl.querySelector('#docx-prev-render-btn');
     const cancelBtn = rootEl.querySelector('#docx-prev-cancel-btn');
-    const printBtn = rootEl.querySelector('#docx-prev-print-btn');
     const clearBtn = rootEl.querySelector('#docx-prev-clear-btn');
     const toggleBtn = rootEl.querySelector('#docx-prev-toggle-btn');
 
@@ -732,7 +725,6 @@ export function createDocxPreviewPanelController(options = {}) {
     on(retryExportBtn, 'click', () => handleExportDeterministicPdf({ isRetry: true }));
     on(renderBtn, 'click', () => handleRender());
     on(cancelBtn, 'click', () => handleCancel());
-    on(printBtn, 'click', () => handlePrint());
     on(clearBtn, 'click', () => handleClear());
     on(toggleBtn, 'click', () => handleTogglePreview());
 

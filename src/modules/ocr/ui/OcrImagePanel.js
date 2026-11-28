@@ -1,11 +1,26 @@
 /**
- * Universal Tools - Image OCR Panel (WP-2.3.5 Gate 4)
+ * Universal Tools - Image & Unified Camera OCR Panel (WP-2.3.5 Gate 4 / WP-MOBILE-UX-RM-01)
  * Strictly lazy-loads ocrImageWorkflowService.js on user action.
  * Zero static imports of workflow services, OcrEngineService, or Tesseract.js.
  * Renders all OCR output strictly via .value / .textContent (never innerHTML).
+ *
+ * Unified Input & Camera State Machine:
+ *   INPUT_SELECTION -> CAMERA_PERMISSION -> LIVE_CAMERA -> CAPTURED_PREVIEW -> CONFIRMED_IMAGE -> OCR_PROCESSING
  */
 
 import { t } from '../../../i18n/index.js';
+import { CameraStreamController } from '../../camera/cameraStreamController.js';
+import { shouldShowInlineRetry } from '../../../shared/export/mobileExportManager.js';
+
+export const OCR_INPUT_STATES = Object.freeze({
+  IDLE: 'IDLE',
+  INPUT_SELECTION: 'INPUT_SELECTION',
+  CAMERA_PERMISSION: 'CAMERA_PERMISSION',
+  LIVE_CAMERA: 'LIVE_CAMERA',
+  CAPTURED_PREVIEW: 'CAPTURED_PREVIEW',
+  CONFIRMED_IMAGE: 'CONFIRMED_IMAGE',
+  OCR_PROCESSING: 'OCR_PROCESSING'
+});
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -34,9 +49,29 @@ export function createImagePanelController(options = {}) {
     return mod.ocrImageWorkflowService;
   });
 
+  const isSecureContextFn = options.isSecureContextFn || (() => {
+    if (typeof window !== 'undefined' && typeof window.isSecureContext === 'boolean') {
+      return window.isSecureContext;
+    }
+    return true;
+  });
+
+  const camera = options.cameraController || new CameraStreamController({
+    onStreamStopped: () => {
+      if (uiState.inputFlowState === OCR_INPUT_STATES.LIVE_CAMERA) {
+        uiState.cameraStreamWidth = 0;
+        uiState.cameraStreamHeight = 0;
+        syncDom(activeMountToken);
+      }
+    }
+  });
+
   const uiState = {
     service: null,
     workflowState: 'idle',
+    inputFlowState: OCR_INPUT_STATES.IDLE,
+    cameraStreamWidth: 0,
+    cameraStreamHeight: 0,
     language: 'vie',
     fileMeta: null,
     progressPct: 0,
@@ -50,6 +85,7 @@ export function createImagePanelController(options = {}) {
     canRetryExport: false
   };
 
+  let stagedCapture = null; // { blob, width, height, mimeType, sizeBytes, previewUrl }
   let activeMountToken = 0;
   let selectionSeq = 0;
   let activeRoot = null;
@@ -60,6 +96,35 @@ export function createImagePanelController(options = {}) {
       uiState.service = await loadService();
     }
     return uiState.service;
+  }
+
+  function revokeStagedPreviewUrl() {
+    if (stagedCapture?.previewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(stagedCapture.previewUrl);
+      } catch {}
+    }
+    stagedCapture = null;
+  }
+
+  function stopCamera({ resetToSelection = false } = {}) {
+    camera.stop();
+    uiState.cameraStreamWidth = 0;
+    uiState.cameraStreamHeight = 0;
+    revokeStagedPreviewUrl();
+    if (resetToSelection) {
+      uiState.inputFlowState = uiState.fileMeta
+        ? OCR_INPUT_STATES.CONFIRMED_IMAGE
+        : OCR_INPUT_STATES.INPUT_SELECTION;
+    } else if (
+      uiState.inputFlowState === OCR_INPUT_STATES.CAMERA_PERMISSION ||
+      uiState.inputFlowState === OCR_INPUT_STATES.LIVE_CAMERA ||
+      uiState.inputFlowState === OCR_INPUT_STATES.CAPTURED_PREVIEW
+    ) {
+      uiState.inputFlowState = uiState.fileMeta
+        ? OCR_INPUT_STATES.CONFIRMED_IMAGE
+        : OCR_INPUT_STATES.IDLE;
+    }
   }
 
   function renderHtml(hidden = false) {
@@ -80,21 +145,74 @@ export function createImagePanelController(options = {}) {
             class="ocr-file-input"
             type="file"
             accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-            aria-label="${t('modules.ocr.image.selectFileBtn')}"
+            aria-label="${t('modules.ocr.image.chooseFileBtn')}"
+          />
+          <input
+            id="ocr-img-camera-fallback-input"
+            class="ocr-file-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            aria-label="${t('modules.ocr.image.enableCameraBtn')}"
           />
 
           <div
             id="ocr-img-dropzone"
-            class="ocr-dropzone"
+            class="ocr-dropzone ocr-dropzone-unified"
             role="button"
             tabindex="0"
+            aria-expanded="false"
             aria-label="${t('modules.ocr.image.dropzoneLabel')}"
           >
             <p class="ocr-dropzone-label">${t('modules.ocr.image.dropzoneLabel')}</p>
             <p class="ocr-dropzone-hint">${t('modules.ocr.image.dropzoneHint')}</p>
-            <button type="button" id="ocr-img-select-btn" class="ocr-btn">
-              ${t('modules.ocr.image.selectFileBtn')}
-            </button>
+
+            <div id="ocr-img-input-selection" class="ocr-input-selection" hidden>
+              <p class="ocr-input-selection-prompt">${t('modules.ocr.image.inputSelectionPrompt')}</p>
+              <div class="ocr-input-selection-actions">
+                <button type="button" id="ocr-img-select-btn" class="ocr-btn ocr-btn-primary">
+                  ${t('modules.ocr.image.chooseFileBtn')}
+                </button>
+                <button type="button" id="ocr-img-camera-btn" class="ocr-btn">
+                  ${t('modules.ocr.image.enableCameraBtn')}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="ocr-img-camera-stage" class="ocr-camera-stage" hidden>
+            <div id="ocr-img-live-wrap" class="cam-video-wrap" hidden>
+              <div class="cam-video-header">
+                <span id="ocr-img-camera-badge" class="cam-stream-badge">${t('modules.ocr.camera.streamWaiting')}</span>
+              </div>
+              <video id="ocr-img-camera-video" class="cam-video" autoplay playsinline muted></video>
+              <div class="ocr-actions ocr-camera-stage-actions">
+                <button type="button" id="ocr-img-capture-btn" class="ocr-btn ocr-btn-primary" disabled>
+                  ${t('modules.ocr.image.capturePhotoBtn')}
+                </button>
+                <button type="button" id="ocr-img-camera-cancel-btn" class="ocr-btn">
+                  ${t('actions.cancel')}
+                </button>
+              </div>
+            </div>
+
+            <div id="ocr-img-captured-wrap" class="ocr-captured-review" hidden>
+              <p class="ocr-meta-text">${t('modules.ocr.image.capturedReviewHint')}</p>
+              <div class="ocr-preview-stage">
+                <img id="ocr-img-captured-preview" class="ocr-preview-img" alt="${t('modules.ocr.image.capturedAlt')}" hidden />
+              </div>
+              <div class="ocr-actions ocr-camera-stage-actions">
+                <button type="button" id="ocr-img-confirm-btn" class="ocr-btn ocr-btn-primary">
+                  ${t('modules.ocr.image.confirmPhotoBtn')}
+                </button>
+                <button type="button" id="ocr-img-retake-btn" class="ocr-btn">
+                  ${t('modules.ocr.image.retakePhotoBtn')}
+                </button>
+                <button type="button" id="ocr-img-capture-cancel-btn" class="ocr-btn">
+                  ${t('actions.cancel')}
+                </button>
+              </div>
+            </div>
           </div>
 
           <div id="ocr-img-preview-row" class="ocr-preview-row" hidden>
@@ -214,23 +332,72 @@ export function createImagePanelController(options = {}) {
     const hasFile = Boolean(uiState.fileMeta);
     const hasResult = Boolean(uiState.result);
 
+    const isLiveCamera =
+      uiState.inputFlowState === OCR_INPUT_STATES.CAMERA_PERMISSION ||
+      uiState.inputFlowState === OCR_INPUT_STATES.LIVE_CAMERA;
+    const isCapturedPreview = uiState.inputFlowState === OCR_INPUT_STATES.CAPTURED_PREVIEW;
+    const isCameraStageActive = isLiveCamera || isCapturedPreview;
+    const isSelectionOpen = uiState.inputFlowState === OCR_INPUT_STATES.INPUT_SELECTION;
+
     if (langSelect) {
       langSelect.value = uiState.language;
-      langSelect.disabled = isBusy;
+      langSelect.disabled = isBusy || isCameraStageActive;
     }
 
     const dropzone = q('#ocr-img-dropzone');
+    const inputSelection = q('#ocr-img-input-selection');
+    const cameraStage = q('#ocr-img-camera-stage');
+    const liveWrap = q('#ocr-img-live-wrap');
+    const cameraBadge = q('#ocr-img-camera-badge');
+    const captureBtn = q('#ocr-img-capture-btn');
+    const capturedWrap = q('#ocr-img-captured-wrap');
+    const capturedImg = q('#ocr-img-captured-preview');
     const replaceBtn = q('#ocr-img-replace-btn');
+
     if (dropzone) {
       dropzone.hidden = hasFile;
+      dropzone.classList?.toggle?.('ocr-dropzone-stage-hidden', isCameraStageActive);
+      dropzone.setAttribute?.('aria-expanded', isSelectionOpen ? 'true' : 'false');
     }
+    if (inputSelection) {
+      inputSelection.hidden = !isSelectionOpen || isCameraStageActive;
+    }
+    if (cameraStage) {
+      cameraStage.hidden = !isCameraStageActive;
+    }
+    if (liveWrap) {
+      liveWrap.hidden = !isLiveCamera;
+    }
+    if (cameraBadge) {
+      cameraBadge.textContent = uiState.inputFlowState === OCR_INPUT_STATES.LIVE_CAMERA
+        ? t('modules.ocr.camera.streamReady', { width: uiState.cameraStreamWidth, height: uiState.cameraStreamHeight })
+        : t('modules.ocr.image.cameraStartingMsg');
+    }
+    if (captureBtn) {
+      captureBtn.disabled = uiState.inputFlowState !== OCR_INPUT_STATES.LIVE_CAMERA || isBusy;
+    }
+    if (capturedWrap) {
+      capturedWrap.hidden = !isCapturedPreview;
+    }
+    if (capturedImg) {
+      if (isCapturedPreview && stagedCapture?.previewUrl) {
+        if (capturedImg.src !== stagedCapture.previewUrl) {
+          capturedImg.src = stagedCapture.previewUrl;
+        }
+        capturedImg.hidden = false;
+      } else {
+        capturedImg.removeAttribute?.('src');
+        capturedImg.hidden = true;
+      }
+    }
+
     if (replaceBtn) {
       replaceBtn.disabled = isBusy;
     }
 
     if (previewRow) {
-      previewRow.hidden = !hasFile;
-      if (hasFile) {
+      previewRow.hidden = !hasFile || isCameraStageActive;
+      if (hasFile && !isCameraStageActive) {
         if (previewImg) {
           if (uiState.fileMeta.objectUrl) {
             if (previewImg.src !== uiState.fileMeta.objectUrl) {
@@ -266,10 +433,12 @@ export function createImagePanelController(options = {}) {
     }
 
     const selectBtn = q('#ocr-img-select-btn');
+    const cameraBtn = q('#ocr-img-camera-btn');
     if (selectBtn) selectBtn.disabled = isBusy;
-    if (startBtn) startBtn.disabled = !hasFile || isBusy;
+    if (cameraBtn) cameraBtn.disabled = isBusy || uiState.inputFlowState === OCR_INPUT_STATES.CAMERA_PERMISSION;
+    if (startBtn) startBtn.disabled = !hasFile || isBusy || isCameraStageActive;
     if (cancelBtn) cancelBtn.hidden = uiState.workflowState !== 'processing';
-    if (retryBtn) retryBtn.hidden = !(hasFile && (uiState.workflowState === 'failed' || uiState.workflowState === 'cancelled'));
+    if (retryBtn) retryBtn.hidden = !(hasFile && !isCameraStageActive && (uiState.workflowState === 'failed' || uiState.workflowState === 'cancelled'));
     if (clearBtn) clearBtn.hidden = !(hasFile || hasResult || uiState.errorMsg);
 
     if (statusText) statusText.textContent = t(mapStatusKey(uiState.workflowState));
@@ -339,6 +508,7 @@ export function createImagePanelController(options = {}) {
   async function handleFileSelection(file, mountToken) {
     if (!file) return;
     const seq = ++selectionSeq;
+    stopCamera();
     uiState.errorMsg = '';
     uiState.warningMsg = '';
     uiState.copied = false;
@@ -355,27 +525,140 @@ export function createImagePanelController(options = {}) {
       });
       if (seq !== selectionSeq || mountToken !== activeMountToken) return;
       uiState.fileMeta = meta;
+      uiState.inputFlowState = OCR_INPUT_STATES.CONFIRMED_IMAGE;
       uiState.result = null;
       uiState.showRawUncertain = false;
       uiState.progressPct = 0;
       uiState.progressMsg = '';
+      uiState.canRetryExport = false;
       syncDom(mountToken);
     } catch (err) {
       if (seq !== selectionSeq || mountToken !== activeMountToken) return;
       uiState.errorMsg = err?.message || String(err);
-      // Preserve existing valid fileMeta if replacement failed validation; otherwise remain in empty state
       const snap = svc.getState();
       if (snap.fileMeta) {
         uiState.fileMeta = snap.fileMeta;
+        uiState.inputFlowState = OCR_INPUT_STATES.CONFIRMED_IMAGE;
       } else {
         uiState.fileMeta = null;
+        uiState.inputFlowState = OCR_INPUT_STATES.INPUT_SELECTION;
       }
       syncDom(mountToken);
     }
   }
 
+  async function startLiveCameraFlow(videoEl, fallbackInput, mountToken) {
+    const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
+    if (isBusy || uiState.inputFlowState === OCR_INPUT_STATES.CAMERA_PERMISSION) return;
+
+    revokeStagedPreviewUrl();
+    uiState.errorMsg = '';
+    uiState.warningMsg = '';
+    uiState.inputFlowState = OCR_INPUT_STATES.CAMERA_PERMISSION;
+    uiState.progressMsg = t('modules.ocr.image.cameraStartingMsg');
+    syncDom(mountToken);
+
+    if (!isSecureContextFn()) {
+      uiState.inputFlowState = uiState.fileMeta ? OCR_INPUT_STATES.CONFIRMED_IMAGE : OCR_INPUT_STATES.INPUT_SELECTION;
+      uiState.progressMsg = '';
+      uiState.warningMsg = t('modules.ocr.image.insecureCameraMsg');
+      syncDom(mountToken);
+      return;
+    }
+
+    if (!camera.isLiveCameraSupported()) {
+      uiState.inputFlowState = uiState.fileMeta ? OCR_INPUT_STATES.CONFIRMED_IMAGE : OCR_INPUT_STATES.INPUT_SELECTION;
+      uiState.progressMsg = '';
+      uiState.warningMsg = t('modules.ocr.image.unsupportedCameraMsg');
+      syncDom(mountToken);
+      fallbackInput?.click?.();
+      return;
+    }
+
+    try {
+      const info = await camera.start(videoEl);
+      if (mountToken !== activeMountToken) {
+        camera.stop();
+        return;
+      }
+      uiState.cameraStreamWidth = info.width || 0;
+      uiState.cameraStreamHeight = info.height || 0;
+      uiState.inputFlowState = OCR_INPUT_STATES.LIVE_CAMERA;
+      uiState.progressMsg = t('modules.ocr.image.cameraLiveHint');
+      syncDom(mountToken);
+    } catch (err) {
+      camera.stop();
+      if (mountToken !== activeMountToken) return;
+      uiState.inputFlowState = uiState.fileMeta ? OCR_INPUT_STATES.CONFIRMED_IMAGE : OCR_INPUT_STATES.INPUT_SELECTION;
+      uiState.progressMsg = '';
+      uiState.errorMsg = err?.message || String(err);
+      syncDom(mountToken);
+    }
+  }
+
+  async function handleCapturePhoto(mountToken) {
+    if (uiState.inputFlowState !== OCR_INPUT_STATES.LIVE_CAMERA) return;
+    uiState.errorMsg = '';
+    uiState.warningMsg = '';
+    try {
+      const frame = await camera.captureFrame();
+      // Stop live camera tracks immediately while user inspects captured photo
+      camera.stop();
+      revokeStagedPreviewUrl();
+
+      let previewUrl = '';
+      if (frame.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+          previewUrl = URL.createObjectURL(frame.blob);
+        } catch {}
+      }
+
+      stagedCapture = {
+        blob: frame.blob,
+        width: frame.width,
+        height: frame.height,
+        mimeType: frame.mimeType || 'image/png',
+        sizeBytes: frame.sizeBytes || frame.blob?.size || 0,
+        previewUrl
+      };
+      uiState.inputFlowState = OCR_INPUT_STATES.CAPTURED_PREVIEW;
+      uiState.progressMsg = t('modules.ocr.image.capturedReviewHint');
+    } catch (err) {
+      uiState.errorMsg = err?.message || String(err);
+    }
+    syncDom(mountToken);
+  }
+
+  async function handleConfirmCapturedPhoto(mountToken) {
+    if (uiState.inputFlowState !== OCR_INPUT_STATES.CAPTURED_PREVIEW || !stagedCapture?.blob) return;
+    const { blob, mimeType } = stagedCapture;
+    const ext = mimeType === 'image/jpeg' ? 'jpg' : (mimeType === 'image/webp' ? 'webp' : 'png');
+    const fileName = `camera_capture_${Date.now()}.${ext}`;
+    let confirmedFile = blob;
+    if (typeof File === 'function') {
+      try {
+        confirmedFile = new File([blob], fileName, { type: mimeType, lastModified: Date.now() });
+      } catch {
+        confirmedFile = blob;
+        try { confirmedFile.name = fileName; } catch {}
+      }
+    } else {
+      try { confirmedFile.name = fileName; } catch {}
+    }
+
+    revokeStagedPreviewUrl();
+    await handleFileSelection(confirmedFile, mountToken);
+  }
+
   async function handleStartOrRetry(isRetry, mountToken) {
     if (uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling') {
+      return;
+    }
+    if (
+      uiState.inputFlowState === OCR_INPUT_STATES.LIVE_CAMERA ||
+      uiState.inputFlowState === OCR_INPUT_STATES.CAPTURED_PREVIEW ||
+      uiState.inputFlowState === OCR_INPUT_STATES.CAMERA_PERMISSION
+    ) {
       return;
     }
     uiState.errorMsg = '';
@@ -383,6 +666,7 @@ export function createImagePanelController(options = {}) {
     uiState.copied = false;
     uiState.progressPct = 0;
     uiState.progressMsg = '';
+    uiState.inputFlowState = OCR_INPUT_STATES.OCR_PROCESSING;
     syncDom(mountToken);
 
     const svc = await ensureService();
@@ -390,6 +674,9 @@ export function createImagePanelController(options = {}) {
       languages: uiState.language,
       onStateChange: (nextState) => {
         uiState.workflowState = nextState;
+        if (nextState === 'processing') {
+          uiState.inputFlowState = OCR_INPUT_STATES.OCR_PROCESSING;
+        }
         syncDom(mountToken);
       },
       onProgress: (ev) => {
@@ -406,12 +693,14 @@ export function createImagePanelController(options = {}) {
         : await svc.runImageOcr(null, runOpts);
 
       uiState.result = res;
+      uiState.inputFlowState = OCR_INPUT_STATES.CONFIRMED_IMAGE;
       uiState.progressPct = 100;
       uiState.warningMsg = Array.isArray(res.warnings) && res.warnings.length > 0
         ? res.warnings.join(' ')
         : '';
       syncDom(mountToken);
     } catch (err) {
+      uiState.inputFlowState = uiState.fileMeta ? OCR_INPUT_STATES.CONFIRMED_IMAGE : OCR_INPUT_STATES.IDLE;
       if (err?.code === 'OCR_TASK_CANCELLED') {
         uiState.workflowState = 'cancelled';
         uiState.errorMsg = '';
@@ -437,9 +726,18 @@ export function createImagePanelController(options = {}) {
     const q = (sel) => root.querySelector(sel);
 
     const dropzone = q('#ocr-img-dropzone');
+    const inputSelection = q('#ocr-img-input-selection');
     const selectBtn = q('#ocr-img-select-btn');
+    const cameraBtn = q('#ocr-img-camera-btn');
     const replaceBtn = q('#ocr-img-replace-btn');
     const fileInput = q('#ocr-img-file-input');
+    const cameraFallbackInput = q('#ocr-img-camera-fallback-input');
+    const videoEl = q('#ocr-img-camera-video');
+    const captureBtn = q('#ocr-img-capture-btn');
+    const retakeBtn = q('#ocr-img-retake-btn');
+    const confirmBtn = q('#ocr-img-confirm-btn');
+    const cameraCancelBtn = q('#ocr-img-camera-cancel-btn');
+    const captureCancelBtn = q('#ocr-img-capture-cancel-btn');
     const langSelect = q('#ocr-img-lang');
     const startBtn = q('#ocr-img-start-btn');
     const cancelBtn = q('#ocr-img-cancel-btn');
@@ -457,8 +755,26 @@ export function createImagePanelController(options = {}) {
       fileInput.click();
     };
 
+    const revealInputSelection = () => {
+      const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
+      if (isBusy) return;
+      // Fallback for legacy minimal DOM mocks that omit #ocr-img-input-selection
+      if (!inputSelection) {
+        openFilePicker();
+        return;
+      }
+      uiState.errorMsg = '';
+      uiState.warningMsg = '';
+      uiState.inputFlowState = OCR_INPUT_STATES.INPUT_SELECTION;
+      syncDom(mountToken);
+    };
+
     // Prevent synthetic fileInput.click() from bubbling back up to dropzone and re-triggering click
     fileInput?.addEventListener('click', (e) => {
+      e.stopPropagation();
+    }, { signal });
+
+    cameraFallbackInput?.addEventListener('click', (e) => {
       e.stopPropagation();
     }, { signal });
 
@@ -467,20 +783,39 @@ export function createImagePanelController(options = {}) {
       openFilePicker();
     }, { signal });
 
+    cameraBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      return startLiveCameraFlow(videoEl, cameraFallbackInput, mountToken);
+    }, { signal });
+
     replaceBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
-      openFilePicker();
+      // Reveal unified file / camera choice when replacing an existing image
+      if (inputSelection) {
+        uiState.fileMeta = null;
+        uiState.inputFlowState = OCR_INPUT_STATES.INPUT_SELECTION;
+        syncDom(mountToken);
+      } else {
+        openFilePicker();
+      }
     }, { signal });
 
     dropzone?.addEventListener('click', (e) => {
-      if (e.target === fileInput || e.target?.closest?.('#ocr-img-select-btn')) return;
-      openFilePicker();
+      if (
+        e.target === fileInput ||
+        e.target === cameraFallbackInput ||
+        e.target?.closest?.('#ocr-img-select-btn') ||
+        e.target?.closest?.('#ocr-img-camera-btn')
+      ) {
+        return;
+      }
+      revealInputSelection();
     }, { signal });
 
     dropzone?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        openFilePicker();
+        revealInputSelection();
       }
     }, { signal });
 
@@ -502,10 +837,31 @@ export function createImagePanelController(options = {}) {
 
     fileInput?.addEventListener('change', (e) => {
       const file = e.target?.files?.[0];
-      // Reset input value so selecting the same file twice always dispatches change
       try { e.target.value = ''; } catch {}
-      if (file) handleFileSelection(file, mountToken);
+      if (file) return handleFileSelection(file, mountToken);
     }, { signal });
+
+    cameraFallbackInput?.addEventListener('change', (e) => {
+      const file = e.target?.files?.[0];
+      try { e.target.value = ''; } catch {}
+      if (file) return handleFileSelection(file, mountToken);
+    }, { signal });
+
+    captureBtn?.addEventListener('click', () => handleCapturePhoto(mountToken), { signal });
+    retakeBtn?.addEventListener('click', () => startLiveCameraFlow(videoEl, cameraFallbackInput, mountToken), { signal });
+    confirmBtn?.addEventListener('click', () => handleConfirmCapturedPhoto(mountToken), { signal });
+
+    const onCancelCameraFlow = () => {
+      const snap = uiState.service?.getState?.();
+      if (!uiState.fileMeta && snap?.fileMeta) {
+        uiState.fileMeta = snap.fileMeta;
+      }
+      stopCamera({ resetToSelection: !uiState.fileMeta });
+      uiState.progressMsg = '';
+      syncDom(mountToken);
+    };
+    cameraCancelBtn?.addEventListener('click', onCancelCameraFlow, { signal });
+    captureCancelBtn?.addEventListener('click', onCancelCameraFlow, { signal });
 
     langSelect?.addEventListener('change', (e) => {
       const val = e.target?.value;
@@ -526,12 +882,14 @@ export function createImagePanelController(options = {}) {
     }, { signal });
 
     clearBtn?.addEventListener('click', async () => {
+      stopCamera();
       if (uiState.service) {
         await uiState.service.clear((nextState) => {
           uiState.workflowState = nextState;
         });
       }
       uiState.workflowState = 'idle';
+      uiState.inputFlowState = OCR_INPUT_STATES.IDLE;
       uiState.fileMeta = null;
       uiState.result = null;
       uiState.progressPct = 0;
@@ -539,7 +897,9 @@ export function createImagePanelController(options = {}) {
       uiState.errorMsg = '';
       uiState.warningMsg = '';
       uiState.copied = false;
+      uiState.canRetryExport = false;
       if (fileInput) fileInput.value = '';
+      if (cameraFallbackInput) cameraFallbackInput.value = '';
       syncDom(mountToken);
     }, { signal });
 
@@ -579,12 +939,12 @@ export function createImagePanelController(options = {}) {
           const res = await svc.exportResultAsPdf(uiState.result, {
             includeRawOnUncertain: uiState.showRawUncertain
           });
-          uiState.canRetryExport = !res?.exportDelivery?.saveConfirmed;
-          uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
+          uiState.canRetryExport = shouldShowInlineRetry(res?.exportDelivery);
+          uiState.progressMsg = res?.exportDelivery?.message || t('export.downloading');
         } else {
           const res = svc.exportResultAsTxt(uiState.result);
           const delivery = res?.exportDeliveryPromise ? await res.exportDeliveryPromise : res?.exportDelivery;
-          uiState.canRetryExport = !delivery?.saveConfirmed;
+          uiState.canRetryExport = shouldShowInlineRetry(delivery);
           uiState.progressMsg = delivery?.message || t('modules.ocr.common.exportSuccess');
         }
         syncDom(mountToken);
@@ -603,6 +963,7 @@ export function createImagePanelController(options = {}) {
     exportRetryBtn?.addEventListener('click', () => runImageExport(uiState.lastExportKind || 'txt'), { signal });
 
     activeCleanup = () => {
+      stopCamera();
       ac.abort();
       activeMountToken += 1;
       activeRoot = null;
@@ -613,6 +974,7 @@ export function createImagePanelController(options = {}) {
   }
 
   function unmount() {
+    stopCamera();
     if (activeCleanup) {
       activeCleanup();
       activeCleanup = null;
@@ -622,7 +984,12 @@ export function createImagePanelController(options = {}) {
   return {
     renderHtml,
     bindEvents,
+    stopCamera,
     unmount,
-    getUiState: () => ({ ...uiState })
+    getUiState: () => ({
+      ...uiState,
+      hasStagedCapture: Boolean(stagedCapture)
+    }),
+    getCamera: () => camera
   };
 }

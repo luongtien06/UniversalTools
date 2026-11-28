@@ -328,15 +328,16 @@ await test('A05. Native <a href="blob:..." download> on Android Chrome & automat
 
   const mgr = new MobileExportManager({ env: androidChrome.env, retentionMs: 20 });
   const docxBlob = new Blob(['PK\x03\x04...mock_docx_bytes_1234567890123456'], { type: EXPORT_MIME_TYPES.docx });
-  const res = await mgr.exportDocument({ blob: docxBlob, filename: ' Báo_cáo_Android.docx ', format: 'docx' });
+  const res = await mgr.exportDocument({ blob: docxBlob, filename: ' Báo_cáo_Android.docx ', format: 'docx', showSheet: true });
 
-  assert.equal(res.status, EXPORT_STATUS.EXPORT_READY);
-  assert.equal(res.deliveryState, DELIVERY_STATES.READY);
+  assert.equal(res.status, EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED);
+  assert.equal(res.deliveryState, DELIVERY_STATES.HANDOFF_OPENED);
   const dlAnchor = androidChrome.elementsById.get('ut-mobile-export-download-btn');
   assert.equal(dlAnchor.tagName, 'A', 'Download button on sheet must be a native <a> element');
   assert.equal(dlAnchor.download, 'Báo_cáo_Android.docx');
   assert.equal(dlAnchor.href, androidChrome.createdUrls[0]);
   assert.equal(androidChrome.elementsById.has('ut-mobile-export-share-btn'), false, 'Share button hidden when canShare({ files }) is false for .docx on Chromium');
+  const initialClicks = androidChrome.clickedAnchors.length;
 
   // Force-revoke the underlying record URL to simulate an expired/revoked URL before user taps "Tải tệp xuống"
   mgr.revokeExport(res.record.id);
@@ -345,14 +346,14 @@ await test('A05. Native <a href="blob:..." download> on Android Chrome & automat
   // Tapping "Tải tệp xuống" must NOT throw — it must synchronously mint a fresh Object URL and complete native anchor download!
   await dlAnchor.click();
   assert.equal(androidChrome.createdUrls.length, 2, 'Must mint a fresh Object URL when previous URL was revoked');
-  assert.equal(androidChrome.clickedAnchors.length, 1);
-  assert.equal(androidChrome.clickedAnchors[0].href, androidChrome.createdUrls[1], 'Native anchor must navigate to the newly minted URL');
+  assert.equal(androidChrome.clickedAnchors.length, initialClicks + 1);
+  assert.equal(androidChrome.clickedAnchors[androidChrome.clickedAnchors.length - 1].href, androidChrome.createdUrls[1], 'Native anchor must navigate to the newly minted URL');
   assert.equal(res.record.status, EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED);
   assert.equal(res.record.deliveryState, DELIVERY_STATES.HANDOFF_OPENED);
-  assert.equal(androidChrome.elementsById.get('ut-mobile-export-retry-btn').hidden, false, 'Retry button must become available after unconfirmed download handoff');
+  assert.equal(androidChrome.elementsById.get('ut-mobile-export-retry-btn').hidden, false, 'Retry button on opt-in sheet remains available');
 });
 
-await test('A06, A07, A08 & A09. iOS CriOS/PWA auto-share upgrade, files-only payload, Share rejection, AbortError cancel, WebView data-URL & iOS HTTP preview-tab fallback', async () => {
+await test('A06, A07, A08 & A09. iOS CriOS/PWA auto-share upgrade, files-only payload, Share rejection, AbortError cancel, WebView warning & iOS HTTP preview-tab fallback', async () => {
   // 1. iOS Chrome (CriOS) / Standalone PWA: tapping "Tải tệp xuống" upgrades to files-only Web Share (since WKWebView drops blob: downloads)
   const iosCrios = createMockEnv({
     ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 CriOS/128.0.0.0 Mobile/15E148 Safari/604.1',
@@ -366,7 +367,8 @@ await test('A06, A07, A08 & A09. iOS CriOS/PWA auto-share upgrade, files-only pa
     bytes: VALID_PDF_BYTES,
     filename: 'ios_crios.pdf',
     format: 'pdf',
-    title: 'Should Not Leak Into Share Payload'
+    title: 'Should Not Leak Into Share Payload',
+    showSheet: true
   });
 
   await iosCrios.elementsById.get('ut-mobile-export-download-btn').click();
@@ -383,7 +385,7 @@ await test('A06, A07, A08 & A09. iOS CriOS/PWA auto-share upgrade, files-only pa
     shareImpl: async () => { const e = new Error('Share subsystem error'); e.name = 'DataError'; throw e; }
   });
   const failMgr = new MobileExportManager({ env: shareFailEnv.env });
-  await failMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'fail_share.pdf', format: 'pdf' });
+  await failMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'fail_share.pdf', format: 'pdf', showSheet: true });
   await shareFailEnv.elementsById.get('ut-mobile-export-share-btn').click();
   assert.equal(failMgr.getStatus(), EXPORT_STATUS.EXPORT_FAILED);
   assert.equal(failMgr.getDeliveryState(), DELIVERY_STATES.FAILED);
@@ -396,20 +398,21 @@ await test('A06, A07, A08 & A09. iOS CriOS/PWA auto-share upgrade, files-only pa
     fileReaderResult: false // disable FileReader so preview-tab fallback is exercised
   });
   const httpMgr = new MobileExportManager({ env: iosHttpEnv.env });
-  await httpMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'lan_test.pdf', format: 'pdf' });
+  await httpMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'lan_test.pdf', format: 'pdf', showSheet: true });
   await iosHttpEnv.elementsById.get('ut-mobile-export-download-btn').click();
   assert.equal(iosHttpEnv.openedTabs.length, 1, 'Must open PDF in new tab on iOS CriOS when Share & FileReader are unavailable');
 
-  // 4. Android In-App WebView (; wv) without Web Share -> falls back to base64 data: URL download
+  // 4. Android Zalo In-App WebView (; wv) without Web Share -> surfaces honest restrictedWebView warning (never fakes save!)
   const wvEnv = createMockEnv({
     ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A; wv) AppleWebKit/537.36 Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36 Zalo',
     userActivationActive: false
   });
   const wvMgr = new MobileExportManager({ env: wvEnv.env });
-  await wvMgr.exportDocument({ blob: new Blob(['PK\x03\x04...small_docx_bytes_1234567890123456'], { type: EXPORT_MIME_TYPES.docx }), filename: 'zalo_webview.docx', format: 'docx' });
-  await wvEnv.elementsById.get('ut-mobile-export-download-btn').click();
-  assert.equal(wvEnv.clickedAnchors.length, 1);
-  assert.ok(wvEnv.clickedAnchors[0].href.startsWith('data:'), 'Android WebView must fall back to base64 data: URI when Share is unavailable');
+  const zaloRes = await wvMgr.exportDocument({ blob: new Blob(['PK\x03\x04...small_docx_bytes_1234567890123456'], { type: EXPORT_MIME_TYPES.docx }), filename: 'zalo_webview.docx', format: 'docx' });
+  assert.equal(zaloRes.restrictedWebView, true);
+  assert.equal(zaloRes.embeddedApp, 'zalo');
+  assert.equal(zaloRes.saveConfirmed, false);
+  assert.equal(wvEnv.elementsById.has('ut-mobile-export-sheet'), false);
 
   // 5. Download API failure -> surfaces EXPORT_FAILED cleanly
   const brokenDomEnv = createMockEnv({ anchorSupported: false, userActivationActive: true });
@@ -429,7 +432,7 @@ await test('A10, A11, A12 & A13. Duplicate tap lock, concurrent task guard, defe
     shareImpl: () => new Promise((r) => { resolveShare = r; })
   });
   const mgr = new MobileExportManager({ env: mock.env, retentionMs: 10, downloadConsumeGraceMs: 80 });
-  const res = await mgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'dup.pdf', format: 'pdf' });
+  const res = await mgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'dup.pdf', format: 'pdf', showSheet: true });
 
   // Active sheet must NOT be purged by purgeExpiredUrls even if retentionMs elapsed
   await new Promise((r) => setTimeout(r, 25));
@@ -512,6 +515,7 @@ await test('B14, B15, B16, B17, B18 & B20. Complete "Thử xuất lại" retry m
   assert.ok(observedStates.includes(DELIVERY_STATES.RETRYING), 'Must transition through retrying state');
 
   // 2. Share fails with DataError -> tapping "Thử xuất lại" reuses valid artifact (zero reconversion!), mints fresh URL & switches to fallback download!
+  mgr.presentExportReadySheet(retryAfterConvFail.record, { artifactKey: 'retry_conv_key' });
   await mock.elementsById.get('ut-mobile-export-share-btn').click();
   assert.equal(mgr.getStatus(), EXPORT_STATUS.EXPORT_FAILED);
   const urlsBeforeRetry = mock.createdUrls.length;
@@ -536,7 +540,7 @@ await test('B14, B15, B16, B17, B18 & B20. Complete "Thử xuất lại" retry m
     })()
   });
   const cancelMgr = new MobileExportManager({ env: abortMock.env });
-  await cancelMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'cancel_retry.pdf', format: 'pdf', artifactKey: 'k_cancel' });
+  await cancelMgr.exportDocument({ blob: new Blob([VALID_PDF_BYTES], { type: 'application/pdf' }), bytes: VALID_PDF_BYTES, filename: 'cancel_retry.pdf', format: 'pdf', artifactKey: 'k_cancel', showSheet: true });
   await abortMock.elementsById.get('ut-mobile-export-share-btn').click();
   assert.equal(cancelMgr.getDeliveryState(), DELIVERY_STATES.CANCELLED);
   await abortMock.elementsById.get('ut-mobile-export-retry-btn').click();
@@ -608,7 +612,8 @@ await test('C19 & C21. F1 (PDF -> Word) produces valid Vietnamese DOCX, routes v
       const val = await validateDocxBuffer(new Uint8Array(await res.docxBlob.arrayBuffer()));
       assert.ok(val.entryCount > 0 && val.externalResourceCount === 0);
       assert.ok(res.exportDelivery && res.exportDelivery.saveConfirmed === false);
-      assert.ok(mock.elementsById.has('ut-mobile-export-sheet'), 'Mobile Export Sheet must render on Android after F1 conversion');
+      assert.equal(res.exportDelivery.status, EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED);
+      assert.equal(mock.elementsById.has('ut-mobile-export-sheet'), false, 'No redundant floating export dialog after successful F1 Android download initiation');
 
       const reusable = mobileExportManager.getReusableArtifact('f1_pdf_to_word');
       assert.ok(isArtifactUsable(reusable), 'F1 artifact must be cached and reusable for immediate re-download');

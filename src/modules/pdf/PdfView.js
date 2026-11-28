@@ -5,7 +5,7 @@
 
 import { t } from '../../i18n/index.js';
 import { downloadManager } from '../../core/DownloadManager.js';
-import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
+import { mobileExportManager, shouldShowInlineRetry } from '../../shared/export/mobileExportManager.js';
 import { errorHandler } from '../../core/ErrorHandler.js';
 import { PdfViewer } from '../../components/PdfViewer.js';
 import { loadPdfDocument } from './pdfEngine.js';
@@ -29,6 +29,9 @@ const state = {
   isConvertingExcel: false,
   activeExcelTaskId: null,
   excelResult: null,
+
+  // Unified preview visibility state (single source of truth across F1/F3/Viewer)
+  previewOpen: false,
 
   lastResult: null
 };
@@ -194,7 +197,7 @@ function renderToWordTool() {
                 ${t('modules.pdf.toWord.cancelBtn')}
               </button>
             ` : ''}
-            <button type="button" class="btn btn-secondary" id="btn-preview-word-pdf">
+            <button type="button" class="btn btn-secondary" id="btn-preview-word-pdf" ${state.previewOpen ? 'hidden' : ''}>
               ${t('modules.pdf.toWord.previewPdf')}
             </button>
             <button type="button" class="btn btn-tertiary" id="btn-change-word-file">
@@ -265,7 +268,7 @@ function renderToExcelTool() {
               </button>
             ` : ''}
             ${!file.isImage ? `
-              <button type="button" class="btn btn-secondary" id="btn-preview-excel-pdf">
+              <button type="button" class="btn btn-secondary" id="btn-preview-excel-pdf" ${state.previewOpen ? 'hidden' : ''}>
                 ${t('modules.pdf.toExcel.previewPdf')}
               </button>
             ` : ''}
@@ -291,6 +294,7 @@ export function bindPdfEvents() {
     if (!tab) return;
     const tool = tab.dataset.tool;
     if (tool && tool !== activeTool) {
+      hideViewerStage();
       activeTool = tool;
       refreshToolView();
     }
@@ -386,6 +390,7 @@ function bindToWordEvents() {
   });
 
   document.getElementById('btn-change-word-file')?.addEventListener('click', () => {
+    hideViewerStage();
     state.wordFile = null;
     state.wordResult = null;
     mobileExportManager.invalidateArtifact('f1_pdf_to_word');
@@ -551,7 +556,10 @@ function renderWordSuccess(container, { docxBlob, filename, pageCount, textPages
       <div id="word-delivery-feedback" class="status-feedback-line" aria-live="polite"></div>
 
       <div class="action-bar action-bar-end">
-        <button type="button" class="btn btn-secondary" id="btn-retry-word-export">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-copy-word-page-url" hidden>
+          ${t('export.copyUrlBtn')}
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-retry-word-export" ${shouldShowInlineRetry(exportDelivery) ? '' : 'hidden'}>
           ${t('export.retryBtn')}
         </button>
         <button type="button" class="btn btn-primary" id="btn-download-docx-again">
@@ -562,12 +570,29 @@ function renderWordSuccess(container, { docxBlob, filename, pageCount, textPages
   `;
 
   const feedbackEl = container.querySelector('#word-delivery-feedback');
-  if (feedbackEl && exportDelivery?.message) {
-    feedbackEl.textContent = exportDelivery.message;
-  }
-
   const dlWordBtn = container.querySelector('#btn-download-docx-again');
   const retryWordBtn = container.querySelector('#btn-retry-word-export');
+  const copyWordUrlBtn = container.querySelector('#btn-copy-word-page-url');
+
+  const syncWordDeliveryUi = (delivery, errMsg = '') => {
+    if (feedbackEl) {
+      feedbackEl.textContent = errMsg || delivery?.message || '';
+      feedbackEl.classList.toggle('status-feedback-warning', Boolean(delivery?.restrictedWebView));
+      feedbackEl.classList.toggle('status-feedback-error', Boolean(errMsg || delivery?.status === 'EXPORT_FAILED'));
+    }
+    if (retryWordBtn) {
+      retryWordBtn.hidden = !(Boolean(errMsg) || shouldShowInlineRetry(delivery));
+    }
+    if (copyWordUrlBtn) {
+      copyWordUrlBtn.hidden = !delivery?.restrictedWebView;
+    }
+  };
+
+  syncWordDeliveryUi(exportDelivery);
+
+  copyWordUrlBtn?.addEventListener('click', async () => {
+    await copyCurrentPageUrlToClipboard(feedbackEl);
+  });
 
   dlWordBtn?.addEventListener('click', async () => {
     if (dlWordBtn.disabled) return;
@@ -591,9 +616,9 @@ function renderWordSuccess(container, { docxBlob, filename, pageCount, textPages
             sourceFingerprint: fp,
             fallbackDownloadMgr: downloadManager
           });
-      if (feedbackEl && res?.message) feedbackEl.textContent = res.message;
+      syncWordDeliveryUi(res);
     } catch (err) {
-      if (feedbackEl) feedbackEl.textContent = err?.message || t('export.failed');
+      syncWordDeliveryUi(null, err?.message || t('export.failed'));
     } finally {
       dlWordBtn.disabled = false;
       if (retryWordBtn) retryWordBtn.disabled = false;
@@ -612,9 +637,9 @@ function renderWordSuccess(container, { docxBlob, filename, pageCount, textPages
         fallbackDownloadMgr: downloadManager,
         throwOnError: true
       });
-      if (feedbackEl && res?.message) feedbackEl.textContent = res.message;
+      syncWordDeliveryUi(res);
     } catch (err) {
-      if (feedbackEl) feedbackEl.textContent = err?.message || t('export.failed');
+      syncWordDeliveryUi(null, err?.message || t('export.failed'));
     } finally {
       retryWordBtn.disabled = false;
       if (dlWordBtn) dlWordBtn.disabled = false;
@@ -678,6 +703,7 @@ function bindToExcelEvents() {
   });
 
   document.getElementById('btn-change-excel-file')?.addEventListener('click', () => {
+    hideViewerStage();
     state.excelFile = null;
     state.excelResult = null;
     mobileExportManager.invalidateArtifact('f3_pdf_to_excel');
@@ -891,7 +917,10 @@ function renderExcelSuccess(container, { xlsxBlob, filename, pageCount, tableCou
       <div id="excel-delivery-feedback" class="status-feedback-line" aria-live="polite"></div>
 
       <div class="action-bar action-bar-end">
-        <button type="button" class="btn btn-secondary" id="btn-retry-excel-export">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-copy-excel-page-url" hidden>
+          ${t('export.copyUrlBtn')}
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-retry-excel-export" ${shouldShowInlineRetry(exportDelivery) ? '' : 'hidden'}>
           ${t('export.retryBtn')}
         </button>
         <button type="button" class="btn btn-primary" id="btn-download-xlsx-again">
@@ -902,12 +931,29 @@ function renderExcelSuccess(container, { xlsxBlob, filename, pageCount, tableCou
   `;
 
   const feedbackEl = container.querySelector('#excel-delivery-feedback');
-  if (feedbackEl && exportDelivery?.message) {
-    feedbackEl.textContent = exportDelivery.message;
-  }
-
   const dlXlsxBtn = container.querySelector('#btn-download-xlsx-again');
   const retryExcelBtn = container.querySelector('#btn-retry-excel-export');
+  const copyExcelUrlBtn = container.querySelector('#btn-copy-excel-page-url');
+
+  const syncExcelDeliveryUi = (delivery, errMsg = '') => {
+    if (feedbackEl) {
+      feedbackEl.textContent = errMsg || delivery?.message || '';
+      feedbackEl.classList.toggle('status-feedback-warning', Boolean(delivery?.restrictedWebView));
+      feedbackEl.classList.toggle('status-feedback-error', Boolean(errMsg || delivery?.status === 'EXPORT_FAILED'));
+    }
+    if (retryExcelBtn) {
+      retryExcelBtn.hidden = !(Boolean(errMsg) || shouldShowInlineRetry(delivery));
+    }
+    if (copyExcelUrlBtn) {
+      copyExcelUrlBtn.hidden = !delivery?.restrictedWebView;
+    }
+  };
+
+  syncExcelDeliveryUi(exportDelivery);
+
+  copyExcelUrlBtn?.addEventListener('click', async () => {
+    await copyCurrentPageUrlToClipboard(feedbackEl);
+  });
 
   dlXlsxBtn?.addEventListener('click', async () => {
     if (dlXlsxBtn.disabled) return;
@@ -932,9 +978,9 @@ function renderExcelSuccess(container, { xlsxBlob, filename, pageCount, tableCou
             sourceFingerprint: fp,
             fallbackDownloadMgr: downloadManager
           });
-      if (feedbackEl && res?.message) feedbackEl.textContent = res.message;
+      syncExcelDeliveryUi(res);
     } catch (err) {
-      if (feedbackEl) feedbackEl.textContent = err?.message || t('export.failed');
+      syncExcelDeliveryUi(null, err?.message || t('export.failed'));
     } finally {
       dlXlsxBtn.disabled = false;
       if (retryExcelBtn) retryExcelBtn.disabled = false;
@@ -954,9 +1000,9 @@ function renderExcelSuccess(container, { xlsxBlob, filename, pageCount, tableCou
         fallbackDownloadMgr: downloadManager,
         throwOnError: true
       });
-      if (feedbackEl && res?.message) feedbackEl.textContent = res.message;
+      syncExcelDeliveryUi(res);
     } catch (err) {
-      if (feedbackEl) feedbackEl.textContent = err?.message || t('export.failed');
+      syncExcelDeliveryUi(null, err?.message || t('export.failed'));
     } finally {
       retryExcelBtn.disabled = false;
       if (dlXlsxBtn) dlXlsxBtn.disabled = false;
@@ -995,10 +1041,33 @@ function renderExcelError(container, err) {
 }
 
 /* ================= Common Helper Functions ================= */
+async function copyCurrentPageUrlToClipboard(feedbackEl) {
+  const href = typeof window !== 'undefined' ? String(window.location?.href || '') : '';
+  if (!href) return;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(href);
+    }
+    if (feedbackEl) feedbackEl.textContent = t('export.copiedUrlMsg');
+  } catch {
+    if (feedbackEl) feedbackEl.textContent = href;
+  }
+}
+
+function syncPreviewTriggerButtons() {
+  const wordPrevBtn = typeof document !== 'undefined' ? document.getElementById('btn-preview-word-pdf') : null;
+  const excelPrevBtn = typeof document !== 'undefined' ? document.getElementById('btn-preview-excel-pdf') : null;
+  if (wordPrevBtn) wordPrevBtn.hidden = Boolean(state.previewOpen);
+  if (excelPrevBtn) excelPrevBtn.hidden = Boolean(state.previewOpen);
+}
+
 async function openInViewer(file) {
   const stage = document.getElementById('pdf-viewer-stage');
   const mount = document.getElementById('pdf-viewer-mount');
   const title = document.getElementById('viewer-stage-title');
+
+  state.previewOpen = true;
+  syncPreviewTriggerButtons();
 
   if (title) title.textContent = t('modules.pdf.previewFileTitle', { name: file.name });
   if (stage) {
@@ -1008,6 +1077,7 @@ async function openInViewer(file) {
 
   if (!activeViewer) {
     activeViewer = new PdfViewer(mount, {
+      hideToolbarClose: true,
       onClose: () => hideViewerStage()
     });
   }
@@ -1017,7 +1087,9 @@ async function openInViewer(file) {
 }
 
 function hideViewerStage() {
-  const stage = document.getElementById('pdf-viewer-stage');
+  state.previewOpen = false;
+  syncPreviewTriggerButtons();
+  const stage = typeof document !== 'undefined' ? document.getElementById('pdf-viewer-stage') : null;
   if (stage) stage.style.display = 'none';
   if (activeViewer) {
     activeViewer.destroy();

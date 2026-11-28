@@ -6,6 +6,7 @@
  */
 
 import { t } from '../../../i18n/index.js';
+import { shouldShowInlineRetry } from '../../../shared/export/mobileExportManager.js';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -599,16 +600,16 @@ export function createPdfPanelController(options = {}) {
       try {
         if (kind === 'docx') {
           const res = await svc.exportResultAsDocx(uiState.result);
-          uiState.canRetryExport = !res?.exportDelivery?.saveConfirmed;
+          uiState.canRetryExport = shouldShowInlineRetry(res?.exportDelivery);
           uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
         } else if (kind === 'pdf') {
           const res = await svc.exportResultAsPdf(uiState.result, { mode: 'text' });
-          uiState.canRetryExport = !res?.exportDelivery?.saveConfirmed;
+          uiState.canRetryExport = shouldShowInlineRetry(res?.exportDelivery);
           uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
         } else {
           const res = svc.exportResultAsTxt(uiState.result);
           const delivery = res?.exportDeliveryPromise ? await res.exportDeliveryPromise : res?.exportDelivery;
-          uiState.canRetryExport = !delivery?.saveConfirmed;
+          uiState.canRetryExport = shouldShowInlineRetry(delivery);
           uiState.progressMsg = delivery?.message || t('modules.ocr.common.exportSuccess');
         }
         syncDom(mountToken);

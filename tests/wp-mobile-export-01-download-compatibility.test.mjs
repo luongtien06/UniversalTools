@@ -336,12 +336,13 @@ await test('12 & 13. Handles iOS Web Share handoff, AbortError cancellation, uns
   const cancelRes = await iosMgr.exportDocument({
     blob: new Blob(['PDF'], { type: 'application/pdf' }),
     filename: 'ios_test.pdf',
-    format: 'pdf'
+    format: 'pdf',
+    showSheet: true
   });
   assert.equal(cancelRes.status, EXPORT_STATUS.EXPORT_CANCELLED, 'AbortError must map to EXPORT_CANCELLED');
-  assert.ok(iosMock.elementsById.has('ut-mobile-export-sheet'), 'Export Ready Sheet must remain visible on iOS');
+  assert.ok(iosMock.elementsById.has('ut-mobile-export-sheet'), 'Opt-in Export Ready Sheet renders when showSheet=true');
 
-  // Case B: Simulated Android Chrome where user activation expired after long async conversion
+  // Case B: Simulated Android Chrome initiates download directly without redundant floating sheet by default
   const androidMock = createMockDomEnv({
     ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/124.0.0.0 Mobile Safari/537.36',
     userActivationActive: false
@@ -352,12 +353,8 @@ await test('12 & 13. Handles iOS Web Share handoff, AbortError cancellation, uns
     filename: 'android_test.xlsx',
     format: 'xlsx'
   });
-  assert.equal(expRes.status, EXPORT_STATUS.EXPORT_READY, 'Expired gesture must present explicit Ready Sheet instead of silent blocked click');
-  assert.ok(androidMock.elementsById.has('ut-mobile-export-sheet'));
-  assert.ok(androidMock.elementsById.has('ut-mobile-export-download-btn'));
-
-  // Clicking the fresh-gesture Download button triggers DOM-safe anchor download (no display:none)
-  androidMock.elementsById.get('ut-mobile-export-download-btn').click();
+  assert.equal(expRes.status, EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED, 'Android Chrome initiates browser download directly');
+  assert.equal(androidMock.elementsById.has('ut-mobile-export-sheet'), false, 'No redundant floating export dialog after successful download initiation');
   assert.equal(androidMock.clickedAnchors.length, 1);
   assert.equal(androidMock.clickedAnchors[0].download, 'android_test.xlsx');
   assert.notEqual(androidMock.clickedAnchors[0].style.display, 'none', 'Anchor must not use display:none');

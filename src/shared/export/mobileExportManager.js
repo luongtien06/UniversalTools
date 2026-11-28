@@ -78,51 +78,57 @@ export const EXPORT_STATUS = Object.freeze({
 export const EXPORT_MESSAGES = Object.freeze({
   vi: Object.freeze({
     idle: 'Sẵn sàng xuất tài liệu.',
-    preparing: 'Đang chuẩn bị tài liệu để xuất...',
-    delivering: 'Đang chuyển giao tệp tới trình duyệt / thiết bị...',
+    preparing: 'Đang chuẩn bị tệp...',
+    delivering: 'Đang chuyển giao tệp tới trình duyệt...',
     retrying: 'Đang thử xuất lại tệp...',
-    ready: 'Tệp đã sẵn sàng để tải xuống hoặc chia sẻ.',
+    ready: 'Tệp đã sẵn sàng để tải xuống.',
     downloading: 'Đã bắt đầu tải tệp xuống trình duyệt.',
     sharing: 'Đang mở bảng chia sẻ hệ thống...',
-    handedOff: 'Đã chuyển tệp sang bảng chia sẻ (chọn "Lưu vào Tệp" hoặc ứng dụng đích để hoàn tất lưu).',
-    openedPreviewTab: 'Đã mở tệp trong thẻ mới — chạm biểu tượng Chia sẻ của trình duyệt và chọn "Lưu vào Tệp".',
+    handedOff: 'Đã chuyển tệp sang bảng chia sẻ của thiết bị.',
+    openedPreviewTab: 'Đã mở tệp trong thẻ mới — chạm biểu tượng Chia sẻ và chọn "Lưu vào Tệp".',
     savedConfirmed: 'Đã lưu tệp thành công vào thiết bị.',
-    cancelled: 'Đã hủy thao tác xuất tệp. Bạn có thể bấm "Tải tệp xuống" hoặc "Thử xuất lại".',
-    failed: 'Không thể xuất tệp. Vui lòng bấm "Thử xuất lại" hoặc chọn phương thức khác.',
+    cancelled: 'Đã hủy thao tác xuất tệp.',
+    failed: 'Không thể xuất tệp. Vui lòng thử lại.',
     emptyBlob: 'Tệp xuất rỗng hoặc không hợp lệ.',
     invalidSignature: 'Cấu trúc tệp xuất bị lỗi hoặc không đúng định dạng.',
     missingRetrySource: 'Không còn dữ liệu nguồn hợp lệ để xuất lại. Vui lòng thực hiện chuyển đổi lại.',
-    unsupported: 'Trình duyệt hạn chế tải tự động; hãy chạm "Tải tệp xuống" hoặc "Chia sẻ / Lưu vào Tệp" bên dưới.',
-    iosFilesGuidance: 'Trên iPhone/iPad: chạm "Chia sẻ / Lưu vào Tệp" rồi chọn "Lưu vào Tệp" (Save to Files).',
+    restrictedWebView: 'Không thể tải tệp trong trình duyệt này. Hãy mở bằng Chrome hoặc Safari.',
+    unsupported: 'Trình duyệt hạn chế tải tự động. Vui lòng bấm "Thử xuất lại" hoặc mở bằng Chrome / Safari.',
+    iosFilesGuidance: 'Chạm "Tải về" hoặc "Chia sẻ" rồi chọn "Lưu vào Tệp" (Save to Files).',
     tooLarge: 'Tệp quá lớn hoặc thiết bị không đủ bộ nhớ để hoàn tất xuất.',
     downloadBtn: 'Tải tệp xuống',
     shareBtn: 'Chia sẻ / Lưu vào Tệp',
     retryBtn: 'Thử xuất lại',
+    copyUrlBtn: 'Sao chép liên kết trang',
+    copiedUrlMsg: 'Đã sao chép liên kết — hãy mở Chrome hoặc Safari và dán địa chỉ này.',
     openBtn: 'Mở tệp',
     closeBtn: 'Đóng'
   }),
   en: Object.freeze({
     idle: 'Ready to export document.',
-    preparing: 'Preparing file for export...',
-    delivering: 'Handing off file to browser / device...',
+    preparing: 'Preparing file...',
+    delivering: 'Handing off file to browser...',
     retrying: 'Retrying file export...',
-    ready: 'File is ready to download or share.',
+    ready: 'File is ready to download.',
     downloading: 'File download initiated in browser.',
     sharing: 'Opening system share sheet...',
-    handedOff: 'File handed off to share sheet (choose "Save to Files" or target app to finish saving).',
-    openedPreviewTab: 'Opened file in a new tab — tap your browser Share icon and choose "Save to Files".',
+    handedOff: 'File handed off to device share sheet.',
+    openedPreviewTab: 'Opened file in a new tab — tap Share and choose "Save to Files".',
     savedConfirmed: 'File saved to device.',
-    cancelled: 'Export cancelled by user. Tap "Download file" or "Retry export" to try again.',
-    failed: 'Unable to export file. Please tap "Retry export" or choose another save option.',
+    cancelled: 'Export cancelled by user.',
+    failed: 'Unable to export file. Please try again.',
     emptyBlob: 'Exported file is empty or invalid.',
     invalidSignature: 'Exported file signature is corrupted or invalid for its format.',
     missingRetrySource: 'Source data is no longer available to retry export. Please run conversion again.',
-    unsupported: 'Automatic download is restricted in this browser; tap Download or Share below.',
-    iosFilesGuidance: 'On iPhone/iPad: tap "Share / Save to Files", then choose "Save to Files".',
+    restrictedWebView: 'Unable to download file in this in-app browser. Please open in Chrome or Safari.',
+    unsupported: 'Automatic download is restricted in this browser. Tap "Retry export" or open in Chrome / Safari.',
+    iosFilesGuidance: 'Tap "Download" or "Share", then choose "Save to Files".',
     tooLarge: 'File is too large or device memory is insufficient to complete export.',
     downloadBtn: 'Download file',
     shareBtn: 'Share / Save to Files',
     retryBtn: 'Retry export',
+    copyUrlBtn: 'Copy page link',
+    copiedUrlMsg: 'Link copied — open Chrome or Safari and paste this address.',
     openBtn: 'Open file',
     closeBtn: 'Close'
   })
@@ -131,6 +137,21 @@ export const EXPORT_MESSAGES = Object.freeze({
 export function getExportMessage(key, locale = 'vi') {
   const dict = locale === 'en' ? EXPORT_MESSAGES.en : EXPORT_MESSAGES.vi;
   return dict[key] || EXPORT_MESSAGES.vi[key] || '';
+}
+
+/**
+ * Determines whether an inline retry action should be displayed for an export result.
+ * Returns false after successful browser download initiation, share handoff, or confirmed save,
+ * and true ONLY when delivery failed, was cancelled, or was blocked by a restricted WebView / gesture gate.
+ */
+export function shouldShowInlineRetry(delivery) {
+  if (!delivery || typeof delivery !== 'object') return false;
+  if (delivery.restrictedWebView === true || delivery.requiresExternalBrowser === true) return true;
+  return (
+    delivery.status === EXPORT_STATUS.EXPORT_FAILED ||
+    delivery.status === EXPORT_STATUS.EXPORT_CANCELLED ||
+    delivery.status === EXPORT_STATUS.EXPORT_READY
+  );
 }
 
 function mapStatusToDeliveryState(status) {
@@ -377,10 +398,25 @@ export function detectExportCapabilities(env = {}) {
   const isAndroid = /Android/i.test(ua);
   const isMobile = isIOS || isAndroid || /Mobile|Tablet/i.test(ua);
   const isIOSNonSafari = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
-  const isSafari = (isIOS && !isIOSNonSafari) || (/Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|Edg|OPR/i.test(ua));
-  const isInAppWebView =
-    (isAndroid && /;\s*wv\)/i.test(ua)) ||
-    /FBAN|FBAV|Instagram|Zalo|Line\/|MicroMessenger|TikTok/i.test(ua);
+
+  const isZaloWebView = /\bZalo\b|ZaloTheme/i.test(ua);
+  const isMessengerWebView = /Messenger|FB_IAB.*MESSENGER|Orca-Android/i.test(ua);
+  const isFacebookWebView = !isMessengerWebView && /FBAN|FBAV|FB_IAB/i.test(ua);
+  let embeddedApp = null;
+  if (isZaloWebView) embeddedApp = 'zalo';
+  else if (isMessengerWebView) embeddedApp = 'messenger';
+  else if (isFacebookWebView) embeddedApp = 'facebook';
+  else if (/Instagram/i.test(ua)) embeddedApp = 'instagram';
+  else if (/Line\//i.test(ua)) embeddedApp = 'line';
+  else if (/MicroMessenger/i.test(ua)) embeddedApp = 'wechat';
+  else if (/TikTok|BytedanceWebview/i.test(ua)) embeddedApp = 'tiktok';
+  else if (isAndroid && /;\s*wv\)/i.test(ua)) embeddedApp = 'android_webview';
+
+  const isInAppWebView = Boolean(embeddedApp);
+  const isSafari =
+    !isInAppWebView &&
+    ((isIOS && !isIOSNonSafari && (/Safari/i.test(ua) || isIPadOsDesktopUa)) ||
+      (/Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|Edg|OPR/i.test(ua)));
 
   let isStandalonePwa = false;
   try {
@@ -438,6 +474,9 @@ export function detectExportCapabilities(env = {}) {
     isMobile,
     isSafari,
     isIOSNonSafari,
+    isZaloWebView,
+    isMessengerWebView,
+    embeddedApp,
     isInAppWebView,
     isStandalonePwa,
     hasCoarsePointer,
@@ -856,10 +895,10 @@ export class MobileExportManager {
   /**
    * Unified status transition, callback emission, and result payload builder.
    */
-  _finalizeDeliveryResult(record, { status, outcome, method, message, saveConfirmed = false, error }, options = {}) {
+  _finalizeDeliveryResult(record, { status, outcome, method, message, saveConfirmed = false, error, extra = null }, options = {}) {
     this._setStatus(status, record, outcome);
     const deliveryState = record?.deliveryState || this.currentDeliveryState;
-    options.onStatusChange?.(status, message, { deliveryState, outcome });
+    options.onStatusChange?.(status, message, { deliveryState, outcome, ...(extra || {}) });
     const result = {
       status,
       deliveryState,
@@ -867,18 +906,50 @@ export class MobileExportManager {
       method,
       saveConfirmed: Boolean(saveConfirmed),
       message,
-      record
+      record,
+      ...(extra || {})
     };
     if (error !== undefined) result.error = error;
     return result;
   }
 
   /**
+   * Non-blocking warning payload for embedded browsers (Zalo, Messenger, etc.) that lack
+   * native file Web Share and silently drop `blob:` anchor downloads.
+   * Preserves the generated Blob in memory while the page remains active.
+   */
+  _buildRestrictedWebViewWarning(record, caps, locale, options = {}) {
+    record.lastFailedMethod = 'in_app_webview_restricted';
+    this._recordDiagnostic('restricted_webview_warning', {
+      id: record.id,
+      embeddedApp: caps.embeddedApp || 'webview'
+    });
+    return this._finalizeDeliveryResult(record, {
+      status: EXPORT_STATUS.EXPORT_READY,
+      outcome: DELIVERY_OUTCOMES.FILE_PREPARED,
+      method: 'restricted_webview_warning',
+      saveConfirmed: false,
+      message: getExportMessage('restrictedWebView', locale),
+      extra: {
+        restrictedWebView: true,
+        embeddedApp: caps.embeddedApp || 'webview',
+        requiresExternalBrowser: true
+      }
+    }, options);
+  }
+
+  /**
    * Shared fallback for restricted mobile WebViews and iOS non-Safari browsers where
-   * virtual `blob:` anchor downloads are silently dropped: tries <=1.5 MB `data:` URL first,
-   * then iOS PDF/TXT preview-tab handoff.
+   * virtual `blob:` anchor downloads are silently dropped:
+   * - In Zalo / Messenger / social WebViews (unless allowUnverifiedWebViewFallback is set),
+   *   never claims a successful download from an untrusted anchor click; surfaces a clear
+   *   external-browser warning while keeping the Blob alive in memory.
+   * - On iOS non-Safari / HTTP LAN contexts, tries <=1.5 MB `data:` URL or PDF/TXT preview tab.
    */
   async _tryRestrictedBrowserFallback(record, caps, locale, options = {}) {
+    if (caps.isInAppWebView && !options.allowUnverifiedWebViewFallback) {
+      return this._buildRestrictedWebViewWarning(record, caps, locale, options);
+    }
     if (caps.supportsFileReader && record.sizeBytes <= MAX_DATA_URL_FALLBACK_BYTES) {
       const dataOk = await this._triggerDataUrlDownload(record);
       if (dataOk) {
@@ -905,6 +976,9 @@ export class MobileExportManager {
         method: 'preview_tab',
         message: getExportMessage('openedPreviewTab', locale)
       }, options);
+    }
+    if (caps.isInAppWebView) {
+      return this._buildRestrictedWebViewWarning(record, caps, locale, options);
     }
     return null;
   }
@@ -1611,6 +1685,7 @@ export class MobileExportManager {
     record: explicitRecord = null,
     locale = null,
     preferShare = null,
+    showSheet = false,
     retryProducer = null,
     fallbackDownloadMgr = null,
     onStatusChange = null
@@ -1654,24 +1729,27 @@ export class MobileExportManager {
       : Boolean(caps.isIOS && canShare);
 
     // Invoke delivery synchronously inside the caller's user-gesture event turn!
-    const deliveryPromise = this.deliverPreparedExport(cached, {
+    const delivery = await this.deliverPreparedExport(cached, {
       locale: resolvedLocale,
       preferShare: effectivePreferShare,
       userInitiated: true,
       fallbackToDownloadOnShareError: true,
       onStatusChange
     });
-    const delivery = await deliveryPromise;
 
-    if (doc && doc.body && (caps.isMobile || caps.isIOS || caps.isStandalonePwa || delivery.status !== EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED)) {
-      this.presentExportReadySheet(cached, {
-        locale: resolvedLocale,
-        initialMessage: delivery.message,
-        artifactKey,
-        sourceFingerprint,
-        retryProducer: retryProducer || cached.retryProducer,
-        onStatusChange
-      });
+    if (doc && doc.body) {
+      if (showSheet === true) {
+        this.presentExportReadySheet(cached, {
+          locale: resolvedLocale,
+          initialMessage: delivery.message,
+          artifactKey,
+          sourceFingerprint,
+          retryProducer: retryProducer || cached.retryProducer,
+          onStatusChange
+        });
+      } else {
+        this.dismissExportSheet({ deferUrlRevocation: true });
+      }
     }
 
     return {
@@ -1687,11 +1765,10 @@ export class MobileExportManager {
   /**
    * High-level cross-platform document export entry point.
    * - Validates Blob non-emptiness, MIME type, extension, and binary signature (sync if bytes given, else async).
-   * - In non-DOM/mocked Node test environments: delegates to fallbackDownloadMgr when supplied.
-   * - On desktop browsers: initiates anchor download immediately (`EXPORT_DOWNLOAD_STARTED`).
-   * - On mobile browsers (Android Chrome / iOS Safari / Installed PWA) or when user activation
-   *   is expired/unknown: presents the visible Export Sheet with native `<a download>`,
-   *   Share / Save to Files, and deterministic Retry actions.
+   * - Initiates appropriate capability-based delivery directly without mounting a redundant
+   *   post-export floating dialog over the conversion page.
+   * - In Zalo / Messenger / restricted WebViews without file Web Share, preserves the Blob in memory
+   *   and returns a non-blocking inline external-browser warning (`restrictedWebView: true`, `saveConfirmed: false`).
    */
   async exportDocument({
     blob,
@@ -1701,6 +1778,7 @@ export class MobileExportManager {
     title = null,
     locale = null,
     preferShare = false,
+    showSheet = false,
     strictSignature = false,
     fallbackDownloadMgr = null,
     artifactKey = null,
@@ -1762,49 +1840,44 @@ export class MobileExportManager {
       };
     }
 
-    const gestureExpired = caps.hasUserActivation === false;
     const gestureConfirmedActive = caps.hasUserActivation === true;
-    const needsSheet = caps.isMobile || caps.isIOS || caps.isStandalonePwa || gestureExpired || preferShare;
+    const gestureExpired = caps.hasUserActivation === false;
+    const canShare = Boolean(record.file && caps.canShareFile(record.file));
+
+    // Dismiss any lingering floating sheet without killing in-flight URLs
+    if (!showSheet) {
+      this.dismissExportSheet({ deferUrlRevocation: true });
+    }
 
     let delivery = null;
-    if (caps.isIOS) {
-      if (gestureConfirmedActive && record.file && caps.canShareFile(record.file)) {
+    if (caps.isInAppWebView) {
+      // Embedded browsers (Zalo, Messenger, etc.): try Web Share ONLY if capability-confirmed & gesture active;
+      // otherwise surface honest inline warning without pretending anchor.click() saved the file.
+      if (canShare && !gestureExpired) {
         delivery = await this.deliverPreparedExport(record, {
           locale: resolvedLocale,
           preferShare: true,
           userInitiated: true,
+          fallbackToDownloadOnShareError: false,
           onStatusChange
         });
+        if (delivery.status === EXPORT_STATUS.EXPORT_READY || delivery.status === EXPORT_STATUS.EXPORT_FAILED) {
+          delivery = this._buildRestrictedWebViewWarning(record, caps, resolvedLocale, { onStatusChange });
+        }
       } else {
-        const canShare = Boolean(record.file && caps.canShareFile(record.file));
-        const msg = canShare
-          ? getExportMessage('iosFilesGuidance', resolvedLocale)
-          : getExportMessage('ready', resolvedLocale);
-        this._setStatus(EXPORT_STATUS.EXPORT_READY, record, DELIVERY_OUTCOMES.FILE_PREPARED);
-        delivery = {
-          status: EXPORT_STATUS.EXPORT_READY,
-          deliveryState: DELIVERY_STATES.READY,
-          outcome: DELIVERY_OUTCOMES.FILE_PREPARED,
-          method: 'ios_ready_sheet',
-          saveConfirmed: false,
-          message: msg,
-          record
-        };
-        onStatusChange?.(EXPORT_STATUS.EXPORT_READY, delivery.message, {
-          deliveryState: DELIVERY_STATES.READY,
-          outcome: DELIVERY_OUTCOMES.FILE_PREPARED
-        });
+        delivery = this._buildRestrictedWebViewWarning(record, caps, resolvedLocale, { onStatusChange });
       }
-      this.presentExportReadySheet(record, {
-        locale: resolvedLocale,
-        initialMessage: delivery.message,
-        artifactKey,
-        sourceFingerprint,
-        retryProducer,
-        onStatusChange
-      });
-    } else if (caps.isAndroid || caps.isMobile || caps.isStandalonePwa || gestureExpired) {
-      if (gestureConfirmedActive && !preferShare && !caps.isStandalonePwa && !caps.isInAppWebView) {
+    } else if (caps.isIOS) {
+      if ((preferShare || gestureConfirmedActive) && canShare) {
+        delivery = await this.deliverPreparedExport(record, {
+          locale: resolvedLocale,
+          preferShare: true,
+          userInitiated: true,
+          fallbackToDownloadOnShareError: caps.isSafari && !caps.isStandalonePwa,
+          onStatusChange
+        });
+      } else if (caps.isSafari && !caps.isStandalonePwa && caps.supportsAnchorDownload) {
+        // iOS Safari 15+ supports native <a download> Download Manager directly
         delivery = await this.deliverPreparedExport(record, {
           locale: resolvedLocale,
           preferShare: false,
@@ -1812,22 +1885,29 @@ export class MobileExportManager {
           onStatusChange
         });
       } else {
-        const msg = getExportMessage('ready', resolvedLocale);
-        this._setStatus(EXPORT_STATUS.EXPORT_READY, record, DELIVERY_OUTCOMES.FILE_PREPARED);
-        delivery = {
+        const msg = canShare
+          ? getExportMessage('iosFilesGuidance', resolvedLocale)
+          : getExportMessage('ready', resolvedLocale);
+        delivery = this._finalizeDeliveryResult(record, {
           status: EXPORT_STATUS.EXPORT_READY,
-          deliveryState: DELIVERY_STATES.READY,
           outcome: DELIVERY_OUTCOMES.FILE_PREPARED,
-          method: caps.isStandalonePwa ? 'pwa_ready_sheet' : 'mobile_ready_sheet',
-          saveConfirmed: false,
-          message: msg,
-          record
-        };
-        onStatusChange?.(EXPORT_STATUS.EXPORT_READY, delivery.message, {
-          deliveryState: DELIVERY_STATES.READY,
-          outcome: DELIVERY_OUTCOMES.FILE_PREPARED
-        });
+          method: 'ios_inline_ready',
+          message: msg
+        }, { onStatusChange });
       }
+    } else {
+      // Normal Android browsers (Chrome / Edge / Samsung / Firefox) & Desktop browsers:
+      // initiate anchor download directly with non-blocking inline status and zero floating dialog.
+      delivery = await this.deliverPreparedExport(record, {
+        locale: resolvedLocale,
+        preferShare: Boolean(preferShare && canShare && gestureConfirmedActive),
+        userInitiated: true,
+        fallbackToDownloadOnShareError: true,
+        onStatusChange
+      });
+    }
+
+    if (showSheet === true) {
       this.presentExportReadySheet(record, {
         locale: resolvedLocale,
         initialMessage: delivery.message,
@@ -1836,24 +1916,6 @@ export class MobileExportManager {
         retryProducer,
         onStatusChange
       });
-    } else {
-      // Desktop browser: immediate anchor download
-      delivery = await this.deliverPreparedExport(record, {
-        locale: resolvedLocale,
-        preferShare: false,
-        userInitiated: true,
-        onStatusChange
-      });
-      if (needsSheet || delivery.status === EXPORT_STATUS.EXPORT_READY) {
-        this.presentExportReadySheet(record, {
-          locale: resolvedLocale,
-          initialMessage: delivery.message,
-          artifactKey,
-          sourceFingerprint,
-          retryProducer,
-          onStatusChange
-        });
-      }
     }
 
     return {
@@ -1862,6 +1924,9 @@ export class MobileExportManager {
       outcome: delivery.outcome || record.outcome,
       method: delivery.method,
       saveConfirmed: Boolean(delivery.saveConfirmed),
+      restrictedWebView: Boolean(delivery.restrictedWebView),
+      embeddedApp: delivery.embeddedApp || null,
+      requiresExternalBrowser: Boolean(delivery.requiresExternalBrowser),
       message: delivery.message,
       filename: record.filename,
       mimeType: record.mimeType,

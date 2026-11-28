@@ -21,7 +21,7 @@ export class PdfViewer {
     this.numPages = 0;
     this.currentScale = 1.0;
     this.zoomMode = 'fit-width'; // 'fit-width' | 'fit-page' | 'manual'
-    this.isRailOpen = window.innerWidth > 768; // Open on desktop, collapsed on mobile
+    this.isRailOpen = typeof window !== 'undefined' ? window.innerWidth > 768 : true; // Open on desktop, collapsed on mobile
     this.fileMetadata = null;
     this.source = null;
     this.isRendering = false;
@@ -260,9 +260,11 @@ export class PdfViewer {
             <button class="pdf-toolbar-btn" data-action="fit-width" title="Khớp chiều rộng">
               ↔
             </button>
+            ${this.options.hideToolbarClose ? '' : `
             <button class="pdf-toolbar-btn" data-action="close" title="Đóng tài liệu">
               ✕
             </button>
+            `}
           </div>
         </div>
 

@@ -106,7 +106,7 @@ function createDocPanelDom() {
     'docx-prev-file-name', 'docx-prev-file-stats', 'docx-prev-progress-wrap',
     'docx-prev-progressbar', 'docx-prev-progress-fill', 'docx-prev-progress-text',
     'docx-prev-export-pdf-btn', 'docx-prev-render-btn', 'docx-prev-cancel-btn',
-    'docx-prev-print-btn', 'docx-prev-clear-btn', 'docx-prev-feedback',
+    'docx-prev-clear-btn', 'docx-prev-feedback',
     'docx-prev-surface', 'docx-prev-page-count', 'docx-prev-toggle-btn',
     'docx-prev-body', 'docx-prev-empty', 'docx-prev-loading',
     'docx-prev-loading-msg', 'docx-prev-error', 'docx-prev-error-msg',
@@ -137,6 +137,7 @@ await test('01. DocumentView renders Preview panel, empty state, toggle, and san
   assert.ok(html.includes('id="docx-prev-toggle-btn"'));
   assert.ok(html.includes('id="docx-prev-iframe"'));
   assert.ok(html.includes('sandbox=""'));
+  assert.ok(!html.includes('id="docx-prev-print-btn"'), 'Unnecessary print button must be removed');
   studio.unmount();
 });
 
@@ -167,11 +168,11 @@ await test('02, 03, 07 & 08. Selecting DOCX auto-renders Preview with Vietnamese
   const { root, byId } = createDocPanelDom();
   panel.bindEvents(root);
 
-  // Initial empty state visible, Cancel & Print hidden
+  // Initial empty state visible, Cancel hidden, Print removed
   assert.equal(byId.get('docx-prev-empty').hidden, false);
   assert.equal(byId.get('docx-prev-iframe-wrap').hidden, true);
   assert.equal(byId.get('docx-prev-cancel-btn').hidden, true);
-  assert.equal(byId.get('docx-prev-print-btn').hidden, true);
+  assert.equal(byId.has('docx-prev-print-btn'), false);
 
   const fileA = { name: 'bao-cao-tieng-viet.docx', size: 12400 };
   byId.get('docx-prev-file-input').files = [fileA];
@@ -184,7 +185,7 @@ await test('02, 03, 07 & 08. Selecting DOCX auto-renders Preview with Vietnamese
   assert.equal(byId.get('docx-prev-iframe').getAttribute('sandbox'), '');
   assert.ok(byId.get('docx-prev-iframe').srcdoc.includes('Trang 1: Báo cáo Tiếng Việt 2026'));
   assert.ok(byId.get('docx-prev-iframe').srcdoc.indexOf('Trang 1') < byId.get('docx-prev-iframe').srcdoc.indexOf('Trang 2'));
-  assert.equal(byId.get('docx-prev-print-btn').hidden, false);
+  assert.equal(byId.get('docx-prev-render-btn').hidden, true, 'Duplicate render-preview button hidden while preview is visible');
   panel.unmount();
 });
 

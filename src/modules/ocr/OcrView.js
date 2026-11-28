@@ -21,9 +21,15 @@ function ensureOcrStudioCss() {
 }
 
 export function createOcrStudioController(options = {}) {
-  const imagePanel = createImagePanelController({ loadService: options.loadImageService });
+  const imagePanel = createImagePanelController({
+    loadService: options.loadImageService,
+    cameraController: options.imageCameraController,
+    isSecureContextFn: options.isSecureContextFn
+  });
   const pdfPanel = createPdfPanelController({ loadService: options.loadPdfService });
-  const cameraPanel = createCameraPanelController();
+  const cameraPanel = createCameraPanelController({
+    cameraController: options.cameraController
+  });
 
   let activeTab = 'image'; // 'image' | 'pdf' | 'camera'
   let activeCleanup = null;
@@ -117,6 +123,9 @@ export function createOcrStudioController(options = {}) {
     if (panelImage) panelImage.hidden = !isImg;
     if (panelPdf) panelPdf.hidden = !isPdf;
     if (panelCamera) panelCamera.hidden = !isCam;
+    if (!isImg) {
+      imagePanel.stopCamera?.();
+    }
     if (isCam) {
       cameraPanel.bindEvents(root);
     } else {

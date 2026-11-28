@@ -240,6 +240,7 @@ await test('04. iOS Safari / iOS PWA preserves fresh user gesture and distinguis
     blob: pdfBuilt.pdfBlob,
     filename: 'ios_report.pdf',
     format: 'pdf',
+    showSheet: true,
     onStatusChange: (s) => states.push(s)
   });
 
@@ -276,16 +277,15 @@ await test('05. Android Chrome & Android PWA handle active gesture, expired gest
   const res = await mgr.exportDocument({
     blob: pdfBuilt.pdfBlob,
     filename: 'android_pwa.pdf',
-    format: 'pdf'
+    format: 'pdf',
+    preferShare: true,
+    showSheet: true
   });
 
-  // Installed PWA surfaces explicit Ready Sheet for fresh-gesture save/share
-  assert.equal(res.status, EXPORT_STATUS.EXPORT_READY);
+  // Opt-in sheet with preferShare+AbortError surfaces CANCELLED -> Retry visible
+  assert.equal(res.status, EXPORT_STATUS.EXPORT_CANCELLED);
   assert.equal(res.saveConfirmed, false);
   assert.equal(androidPwa.createdUrls.length, 1);
-
-  // User taps Share and cancels -> Retry button becomes visible
-  await androidPwa.elementsById.get('ut-mobile-export-share-btn').click();
   assert.equal(androidPwa.elementsById.get('ut-mobile-export-retry-btn').hidden, false);
 
   // User taps Download -> DOWNLOAD_STARTED (saveConfirmed=false)
