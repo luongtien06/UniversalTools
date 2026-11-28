@@ -141,12 +141,14 @@ async function rotateBlobIfNeeded(blob, rotationDeg) {
 
 function remapOcrBlocks(blocks, prep, origWidth, origHeight) {
   if (!Array.isArray(blocks)) return [];
-  if (!prep?.preprocessed || (prep.scale === 1 && prep.pad === 0)) {
+  if (!prep?.preprocessed || (prep.scale === 1 && prep.pad === 0 && !prep.cropOffsetX && !prep.cropOffsetY)) {
     return blocks;
   }
   const mapMeta = {
     scale: prep.scale,
     pad: prep.pad,
+    offsetX: prep.cropOffsetX || 0,
+    offsetY: prep.cropOffsetY || 0,
     originalWidth: origWidth,
     originalHeight: origHeight
   };
@@ -626,7 +628,8 @@ export class CameraSessionService {
         }
       }
 
-      const words = extractWordsFromBlocks(mappedBlocks);
+      const effectiveBlocks = artifactReport?.applied ? artifactReport.filteredBlocks : mappedBlocks;
+      const words = extractWordsFromBlocks(effectiveBlocks);
 
       const unmodifiedRawText = String(engineResult.rawText ?? engineResult.text ?? '');
       const processedText = formatImageOcrText(classified.displayText);
@@ -640,7 +643,7 @@ export class CameraSessionService {
       pg.isReliable = Boolean(classified.isReliable);
       pg.hasUncertainText = Boolean(classified.hasUncertainText);
       pg.warnings = [...classified.warnings];
-      pg.blocks = mappedBlocks;
+      pg.blocks = effectiveBlocks;
       pg.words = words;
       pg.ocrDurationMs = engineResult.durationMs ?? null;
       pg.ocrError = null;

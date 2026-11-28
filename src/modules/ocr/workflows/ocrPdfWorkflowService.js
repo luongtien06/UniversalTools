@@ -657,11 +657,13 @@ export class OcrPdfWorkflowService {
             break;
           }
 
-          const remappedBlocks = (prep.preprocessed && (prep.scale !== 1 || prep.pad !== 0) && Array.isArray(engineRes.blocks))
+          const remappedBlocks = (prep.preprocessed && (prep.scale !== 1 || prep.pad !== 0 || prep.cropOffsetX || prep.cropOffsetY) && Array.isArray(engineRes.blocks))
             ? engineRes.blocks.map((b) => {
                 const mapMeta = {
                   scale: prep.scale,
                   pad: prep.pad,
+                  offsetX: prep.cropOffsetX || 0,
+                  offsetY: prep.cropOffsetY || 0,
                   originalWidth: rendered?.width || prep.originalWidth || 0,
                   originalHeight: rendered?.height || prep.originalHeight || 0
                 };
@@ -704,7 +706,7 @@ export class OcrPdfWorkflowService {
             hasUncertainText: classified.hasUncertainText,
             text: cleanText,
             rawText: rawCleanText,
-            blocks: remappedBlocks,
+            blocks: artifactReport?.applied ? artifactReport.filteredBlocks : remappedBlocks,
             renderedDimensions: {
               width: rendered?.width || 0,
               height: rendered?.height || 0

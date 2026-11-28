@@ -26,6 +26,8 @@ const VALID_SINGLE_CHAR_RE = /^[0-9aAiIoOàáảãạăắằẳẵặâấầ�
 const BORDER_SEAM_RE = /[—–_\-=|]{2,}/;
 const REPEATED_BORDER_T_RE = /(?:^|\s)TT(?:\s+TT){3,}/;
 const PURE_NOISE_PUNCT_RE = /^[()<>[\]|/\\\-–—.,:;!?~^_*=`'"]+$/;
+const PURE_NOISE_SYMBOL_RE = /^[\p{P}\p{S}]+$/u;
+const BULLET_SPURIOUS_UNDERSCORE_RE = /^[-~–][_-]+$/;
 const UNMATCHED_EDGE_BRACKET_RE = /^[|[\]<>()]$/;
 const BRACKET_PAIRS = Object.freeze({ '(': ')', ')': '(', '[': ']', ']': '[', '<': '>', '>': '<' });
 
@@ -105,6 +107,7 @@ function medianNum(values) {
 export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
   const untouched = {
     filteredText: String(rawText ?? ''),
+    filteredBlocks: Array.isArray(blocks) ? blocks : [],
     applied: false,
     removedCount: 0,
     removedArtifacts: []
@@ -116,11 +119,14 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
 
   const removedArtifacts = [];
   const paragraphStrings = [];
+  const filteredBlocks = [];
   let totalObservedWords = 0;
 
   for (const b of blocks) {
+    const keptParagraphs = [];
     for (const p of (Array.isArray(b?.paragraphs) ? b.paragraphs : [])) {
       const survivingLines = [];
+      const keptLineObjs = [];
       for (const l of (Array.isArray(p?.lines) ? p.lines : [])) {
         const rawWords = Array.isArray(l?.words)
           ? l.words.filter((w) => String(w?.text || '').trim().length > 0)
@@ -149,13 +155,16 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
           continue;
         }
 
-        // Rule 4 (WP-UNIFIED-RM-01): Standalone low-confidence pure punctuation/bracket noise line
-        // (e.g., dashed border fragment or icon misread as "-", "|", "(", ")", "<", ">", ".", "/")
+        // Rule 4 (WP-UNIFIED-RM-01 + R2): Standalone low-confidence pure punctuation/symbol noise line
+        // (e.g., dashed border fragment or icon misread as "-", "|", "(", ")", "<", ">", ".", "/", "¬")
         const compactLine = lineText.replace(/\s+/g, '');
+        const isPureNoiseLine =
+          PURE_NOISE_PUNCT_RE.test(compactLine) ||
+          (compactLine.length <= 2 && PURE_NOISE_SYMBOL_RE.test(compactLine));
         if (
           compactLine.length >= 1 &&
           compactLine.length <= 3 &&
-          PURE_NOISE_PUNCT_RE.test(compactLine) &&
+          isPureNoiseLine &&
           lineMeanConf < 58
         ) {
           removedArtifacts.push({
@@ -177,6 +186,7 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
         const medH = medianNum(wordHeights);
 
         const keptWords = [];
+        const keptWordObjs = [];
         for (let wi = 0; wi < rawWords.length; wi++) {
           const w = rawWords[wi];
           const tok = String(w.text).trim();
@@ -220,10 +230,13 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
             continue;
           }
 
-          // Rule 5 (WP-UNIFIED-RM-01): Detached low-confidence pure punctuation/bracket artifact at line edge
-          // Never removes legitimate high-confidence punctuation or matched bracket pairs.
+          // Rule 5 (WP-UNIFIED-RM-01 + R2): Detached low-confidence pure punctuation/symbol artifact at line edge
+          // Never removes legitimate high-confidence punctuation, bullet prefixes, or matched bracket pairs.
           const isLineEdge = wi === 0 || wi === rawWords.length - 1;
-          if (rawWords.length >= 2 && isLineEdge && PURE_NOISE_PUNCT_RE.test(tok) && conf < 55) {
+          const isEdgeNoiseSymbol =
+            PURE_NOISE_PUNCT_RE.test(tok) ||
+            (tok.length <= 2 && PURE_NOISE_SYMBOL_RE.test(tok));
+          if (rawWords.length >= 2 && isLineEdge && isEdgeNoiseSymbol && conf < 55) {
             const neighbor = wi === 0 ? rawWords[1] : rawWords[rawWords.length - 2];
             const nbb = neighbor?.bbox || null;
             const gapPx = (bb && nbb)
@@ -235,7 +248,9 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
               UNMATCHED_EDGE_BRACKET_RE.test(tok) &&
               (tok === '|' || (partner && !lineText.includes(partner)));
 
-            if (isGeometricallyDetached || isUnmatchedBracketOrPipe) {
+            // Preserve leading single-dash bullet if it is actually a bullet followed by tab indent
+            const isLeadingBulletDash = wi === 0 && (tok === '-' || tok === '+' || tok === '•');
+            if (!isLeadingBulletDash && (isGeometricallyDetached || isUnmatchedBracketOrPipe)) {
               removedArtifacts.push({
                 text: tok,
                 confidence: Number(conf.toFixed(1)),
@@ -246,16 +261,63 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
             }
           }
 
+          // Rule 6 (WP-UNIFIED-RM-01-R2): Leading single-dash bullet with hallucinated trailing underscore
+          // (e.g., "-_" emitted by LSTM for a single tiny ~7x2px bullet dash before wide tab indentation).
+          // Strict geometric guard: ONLY at line start (wi === 0), sub-high confidence (< 75), single-dash
+          // bbox width (<= 0.55 * medH) and thin single-stroke height (<= max(6, 0.30 * medH)).
+          // Never touches real underscores in words, standalone separators, or actual two-char "-_".
+          if (
+            rawWords.length >= 2 &&
+            wi === 0 &&
+            BULLET_SPURIOUS_UNDERSCORE_RE.test(tok) &&
+            conf < 75 &&
+            medH >= 10 &&
+            bw > 0 &&
+            bw <= medH * 0.55 &&
+            bh > 0 &&
+            bh <= Math.max(6, medH * 0.30)
+          ) {
+            removedArtifacts.push({
+              text: tok,
+              confidence: Number(conf.toFixed(1)),
+              bbox: bb,
+              reason: 'bullet_dash_spurious_underscore'
+            });
+            keptWords.push('-');
+            keptWordObjs.push({ ...w, text: '-' });
+            continue;
+          }
+
           keptWords.push(tok);
+          keptWordObjs.push(w);
         }
 
         if (keptWords.length > 0) {
-          survivingLines.push(keptWords.join(' '));
+          const joinedLine = keptWords.join(' ');
+          survivingLines.push(joinedLine);
+          keptLineObjs.push({
+            ...l,
+            text: joinedLine.normalize('NFC'),
+            words: keptWordObjs
+          });
         }
       }
       if (survivingLines.length > 0) {
-        paragraphStrings.push(survivingLines.join('\n'));
+        const joinedPara = survivingLines.join('\n');
+        paragraphStrings.push(joinedPara);
+        keptParagraphs.push({
+          ...p,
+          text: joinedPara.normalize('NFC'),
+          lines: keptLineObjs
+        });
       }
+    }
+    if (keptParagraphs.length > 0) {
+      filteredBlocks.push({
+        ...b,
+        text: keptParagraphs.map((kp) => kp.text).join('\n\n').normalize('NFC'),
+        paragraphs: keptParagraphs
+      });
     }
   }
 
@@ -265,6 +327,7 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
 
   return {
     filteredText: paragraphStrings.join('\n\n').normalize('NFC'),
+    filteredBlocks,
     applied: true,
     removedCount: removedArtifacts.length,
     removedArtifacts

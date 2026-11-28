@@ -46,15 +46,17 @@ export function mapBboxToOriginal(bbox, meta = {}) {
   if (!bbox) return { x0: 0, y0: 0, x1: 0, y1: 0 };
   const scale = meta.scale && meta.scale > 0 ? meta.scale : 1;
   const pad = meta.pad && meta.pad > 0 ? meta.pad : 0;
+  const offsetX = Number(meta.offsetX) || 0;
+  const offsetY = Number(meta.offsetY) || 0;
   const maxW = meta.originalWidth || Number.MAX_SAFE_INTEGER;
   const maxH = meta.originalHeight || Number.MAX_SAFE_INTEGER;
 
   const clamp = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
   return {
-    x0: clamp((bbox.x0 - pad) / scale, maxW),
-    y0: clamp((bbox.y0 - pad) / scale, maxH),
-    x1: clamp((bbox.x1 - pad) / scale, maxW),
-    y1: clamp((bbox.y1 - pad) / scale, maxH)
+    x0: clamp((bbox.x0 - pad) / scale + offsetX, maxW),
+    y0: clamp((bbox.y0 - pad) / scale + offsetY, maxH),
+    x1: clamp((bbox.x1 - pad) / scale + offsetX, maxW),
+    y1: clamp((bbox.y1 - pad) / scale + offsetY, maxH)
   };
 }
 
@@ -1469,13 +1471,166 @@ export function suppressDecorativeBorders(rgba, width, height) {
 }
 
 /**
+ * WP-UNIFIED-RM-01-R2: Detects a bright rectangular document/screen interior surrounded by
+ * a significantly darker outer frame/bezel (e.g., photographed projector slide, monitor,
+ * or paper on a dark desk). Uses connected-component flood-fill from image center with strict
+ * geometric guards (fillRatio >= 0.80, area 25%..94%) so normal full-frame documents, white-bg
+ * scans, and dark-mode screenshots are NEVER cropped.
+ */
+export function detectBrightDocumentBounds(rgba, width, height) {
+  if (!rgba || width < 160 || height < 120) return null;
+
+  const gray = rgbaToWhiteCompositedGray(rgba, width, height);
+
+  const borderVals = [];
+  const bx = Math.max(4, Math.floor(width * 0.03));
+  const by = Math.max(4, Math.floor(height * 0.03));
+  for (let y = 0; y < height; y += 4) {
+    const off = y * width;
+    for (let x = 0; x < bx; x += 2) borderVals.push(gray[off + x]);
+    for (let x = width - bx; x < width; x += 2) borderVals.push(gray[off + x]);
+  }
+  for (let x = 0; x < width; x += 4) {
+    for (let y = 0; y < by; y += 2) borderVals.push(gray[y * width + x]);
+    for (let y = height - by; y < height; y += 2) borderVals.push(gray[y * width + x]);
+  }
+  borderVals.sort((a, b) => a - b);
+  const borderMed = borderVals[Math.floor(borderVals.length * 0.5)] ?? 255;
+
+  const centerVals = [];
+  for (let y = Math.floor(height * 0.3); y < Math.floor(height * 0.7); y += 3) {
+    const off = y * width;
+    for (let x = Math.floor(width * 0.3); x < Math.floor(width * 0.7); x += 3) {
+      centerVals.push(gray[off + x]);
+    }
+  }
+  centerVals.sort((a, b) => a - b);
+  const centerP75 = centerVals[Math.floor(centerVals.length * 0.75)] ?? 255;
+
+  if (centerP75 < 150 || centerP75 - borderMed < 40) {
+    return null;
+  }
+
+  const ds = 4;
+  const dw = Math.floor(width / ds);
+  const dh = Math.floor(height / ds);
+  if (dw < 24 || dh < 24) return null;
+
+  const bright = new Uint8Array(dw * dh);
+  const thresh = Math.round(borderMed + (centerP75 - borderMed) * 0.55);
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      let maxV = 0;
+      for (let dy = 0; dy < ds; dy++) {
+        const off = (y * ds + dy) * width + x * ds;
+        for (let dx = 0; dx < ds; dx++) {
+          const v = gray[off + dx];
+          if (v > maxV) maxV = v;
+        }
+      }
+      bright[y * dw + x] = maxV >= thresh ? 1 : 0;
+    }
+  }
+
+  let seedX = Math.floor(dw / 2);
+  let seedY = Math.floor(dh / 2);
+  if (!bright[seedY * dw + seedX]) {
+    const maxR = Math.floor(Math.min(dw, dh) / 4);
+    outer: for (let r = 1; r < maxR; r++) {
+      for (let dy = -r; dy <= r; dy += 2) {
+        for (let dx = -r; dx <= r; dx += 2) {
+          const nx = seedX + dx;
+          const ny = seedY + dy;
+          if (nx >= 0 && nx < dw && ny >= 0 && ny < dh && bright[ny * dw + nx]) {
+            seedX = nx;
+            seedY = ny;
+            break outer;
+          }
+        }
+      }
+    }
+  }
+  if (!bright[seedY * dw + seedX]) return null;
+
+  const visited = new Uint8Array(dw * dh);
+  const queue = new Int32Array(dw * dh);
+  let head = 0;
+  let tail = 0;
+  const seedIdx = seedY * dw + seedX;
+  visited[seedIdx] = 1;
+  queue[tail++] = seedIdx;
+
+  let minX = seedX;
+  let maxX = seedX;
+  let minY = seedY;
+  let maxY = seedY;
+  let count = 0;
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const cx = idx % dw;
+    const cy = (idx - cx) / dw;
+    count += 1;
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cy < minY) minY = cy;
+    if (cy > maxY) maxY = cy;
+
+    if (cx > 0 && !visited[idx - 1] && bright[idx - 1]) {
+      visited[idx - 1] = 1;
+      queue[tail++] = idx - 1;
+    }
+    if (cx < dw - 1 && !visited[idx + 1] && bright[idx + 1]) {
+      visited[idx + 1] = 1;
+      queue[tail++] = idx + 1;
+    }
+    if (cy > 0 && !visited[idx - dw] && bright[idx - dw]) {
+      visited[idx - dw] = 1;
+      queue[tail++] = idx - dw;
+    }
+    if (cy < dh - 1 && !visited[idx + dw] && bright[idx + dw]) {
+      visited[idx + dw] = 1;
+      queue[tail++] = idx + dw;
+    }
+  }
+
+  const boxW = maxX - minX + 1;
+  const boxH = maxY - minY + 1;
+  const areaFrac = count / (dw * dh);
+  const boxAreaFrac = (boxW * boxH) / (dw * dh);
+  const fillRatio = count / Math.max(1, boxW * boxH);
+
+  if (areaFrac < 0.25 || boxAreaFrac > 0.94 || fillRatio < 0.80) {
+    return null;
+  }
+
+  const insetX = Math.max(4, Math.round(boxW * ds * 0.015));
+  const insetY = Math.max(4, Math.round(boxH * ds * 0.015));
+  const x0 = Math.min(width - 1, minX * ds + insetX);
+  const y0 = Math.min(height - 1, minY * ds + insetY);
+  const x1 = Math.max(x0 + 32, Math.min(width, (maxX + 1) * ds - insetX));
+  const y1 = Math.max(y0 + 32, Math.min(height, (maxY + 1) * ds - insetY));
+  return { x0, y0, x1, y1, width: x1 - x0, height: y1 - y0, fillRatio: Number(fillRatio.toFixed(3)) };
+}
+
+function cropRgbaRegion(rgba, width, crop) {
+  const out = new Uint8ClampedArray(crop.width * crop.height * 4);
+  for (let y = 0; y < crop.height; y++) {
+    const srcOff = ((crop.y0 + y) * width + crop.x0) * 4;
+    const dstOff = y * crop.width * 4;
+    out.set(rgba.subarray(srcOff, srcOff + crop.width * 4), dstOff);
+  }
+  return out;
+}
+
+/**
  * Pure-JS end-to-end RGBA preprocessing pipeline (works identically in Node.js and Browser).
  * Never mutates input `rgba`. Returns primary preprocessed RGBA + optional controlled
  * candidates for difficult images (Gate C8) + full Gate B quality metadata.
  */
 export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   const t0 = Date.now();
-  const quality = analyzeImageQuality(rgba, width, height);
+  let quality = analyzeImageQuality(rgba, width, height);
   const operations = [];
 
   let workRgba = rgba;
@@ -1483,10 +1638,31 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   let workH = height;
   let mutated = false;
   let appliedDeskewDeg = 0;
+  let cropOffsetX = 0;
+  let cropOffsetY = 0;
+  let croppedDocument = false;
   let preIllumRgba = null;
   let preIllumW = width;
   let preIllumH = height;
   let illumAppliedBeforeDeskew = false;
+
+  // Step -1 (WP-UNIFIED-RM-01-R2): Isolate bright rectangular document/screen interior when
+  // surrounded by a dark outer bezel/frame so bezel pixels do not distort illumination normalization,
+  // text-line height estimation, or emit stray edge symbols from background objects.
+  if (!quality.traits.isDarkBackground && options.cropDarkSurround !== false) {
+    const docBounds = detectBrightDocumentBounds(workRgba, workW, workH);
+    if (docBounds) {
+      workRgba = cropRgbaRegion(workRgba, workW, docBounds);
+      workW = docBounds.width;
+      workH = docBounds.height;
+      cropOffsetX = docBounds.x0;
+      cropOffsetY = docBounds.y0;
+      croppedDocument = true;
+      mutated = true;
+      operations.push('crop_dark_surround');
+      quality = analyzeImageQuality(workRgba, workW, workH);
+    }
+  }
 
   // Step 0 (WP-OCR-RM-04): When BOTH uneven illumination AND skew are present, normalize
   // illumination BEFORE deskew rotation so rotation fills corners with clean white (255,255,255)
@@ -1563,7 +1739,10 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     workRgba = out;
     mutated = true;
     operations.push('invert_dark_background');
-  } else if (quality.hasUnevenIllumination && !illumAppliedBeforeDeskew) {
+  } else if (
+    (quality.hasUnevenIllumination || (croppedDocument && postTraits.bgLum < 225 && postTraits.p2 > 35)) &&
+    !illumAppliedBeforeDeskew
+  ) {
     preIllumRgba = workRgba;
     preIllumW = workW;
     preIllumH = workH;
@@ -1592,7 +1771,14 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   if (postTraits.hasTransparency) {
     operations.push('composite_white_bg');
   }
-  if (postTraits.isSmallOrLowRes || (appliedDeskewDeg !== 0 && postTraits.medianLineHeightPx > 0 && postTraits.medianLineHeightPx < 28)) {
+  const hasAdequateCroppedTextHeight =
+    croppedDocument &&
+    postTraits.textBandCount >= 2 &&
+    postTraits.medianLineHeightPx >= 26;
+  if (
+    !hasAdequateCroppedTextHeight &&
+    (postTraits.isSmallOrLowRes || (appliedDeskewDeg !== 0 && postTraits.medianLineHeightPx > 0 && postTraits.medianLineHeightPx < 28))
+  ) {
     const targetScale = postTraits.isSmallOrLowRes
       ? (postTraits.recommendedScale || 2)
       : Math.min(1.8, Math.max(1.5, Number((36 / Math.max(18, postTraits.medianLineHeightPx)).toFixed(2))));
@@ -1609,7 +1795,7 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     }
   }
 
-  if ((operations.length > 0 || postTraits.hasTransparency) && pad === 0) {
+  if ((operations.length > 0 || postTraits.hasTransparency) && pad === 0 && !(croppedDocument && scale === 1 && !postTraits.hasTransparency)) {
     const candW = Math.round(workW * scale) + QUIET_BORDER_PX * 2;
     const candH = Math.round(workH * scale) + QUIET_BORDER_PX * 2;
     if (candW <= MAX_PREPROCESS_EDGE && candH <= MAX_PREPROCESS_EDGE && candW * candH <= MAX_PREPROCESS_PIXELS) {
@@ -1663,6 +1849,7 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   // un-tilted Vietnamese blocks without dropping short/diacritic lines.
   const isDenseUniformBlock =
     !hadBorders &&
+    !croppedDocument &&
     !quality.hasPerspectiveDistortion &&
     appliedDeskewDeg === 0 &&
     postTraits.textBandCount >= 5 &&
@@ -1748,6 +1935,8 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     outputHeight: workH,
     scale,
     pad,
+    cropOffsetX,
+    cropOffsetY,
     appliedDeskewDeg,
     operations,
     recommendedPsm,
@@ -1904,6 +2093,8 @@ export async function preprocessImageForOcr(input, options = {}) {
       outputHeight: prep.outputHeight,
       scale: prep.scale,
       pad: prep.pad,
+      cropOffsetX: prep.cropOffsetX || 0,
+      cropOffsetY: prep.cropOffsetY || 0,
       appliedDeskewDeg: prep.appliedDeskewDeg,
       recommendedPsm: prep.recommendedPsm,
       operations: prep.operations,

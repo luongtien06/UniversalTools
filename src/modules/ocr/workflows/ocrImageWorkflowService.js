@@ -256,12 +256,23 @@ export class OcrImageWorkflowService {
         throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale OCR result suppressed');
       }
 
-      // Map bounding boxes back to original image coordinates if upscaled/padded
+      // Map bounding boxes back to original image coordinates if cropped/upscaled/padded
       const remapBlocks = (blocks) => {
-        if (!prep.preprocessed || (prep.scale === 1 && prep.pad === 0) || !Array.isArray(blocks)) {
+        if (
+          !prep.preprocessed ||
+          (prep.scale === 1 && prep.pad === 0 && !prep.cropOffsetX && !prep.cropOffsetY) ||
+          !Array.isArray(blocks)
+        ) {
           return Array.isArray(blocks) ? blocks : [];
         }
-        const mapMeta = { scale: prep.scale, pad: prep.pad, originalWidth: meta.width, originalHeight: meta.height };
+        const mapMeta = {
+          scale: prep.scale,
+          pad: prep.pad,
+          offsetX: prep.cropOffsetX || 0,
+          offsetY: prep.cropOffsetY || 0,
+          originalWidth: meta.width,
+          originalHeight: meta.height
+        };
         return blocks.map((b) => ({
           ...b,
           bbox: mapBboxToOriginal(b.bbox, mapMeta),
@@ -356,7 +367,7 @@ export class OcrImageWorkflowService {
         qualityStats: classified.stats,
         artifactFilter: artifactReport,
         imageQuality: prep.quality || null,
-        blocks: mappedBlocks,
+        blocks: artifactReport?.applied ? artifactReport.filteredBlocks : mappedBlocks,
         imageDimensions: { width: meta.width, height: meta.height },
         preprocessing: {
           applied: prep.preprocessed,

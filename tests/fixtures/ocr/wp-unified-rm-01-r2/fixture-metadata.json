@@ -1,0 +1,27 @@
+{
+  "workPackage": "WP-UNIFIED-RM-01-R2",
+  "sourceImage": {
+    "filename": "media_1795865436937_b78e904d.jpg",
+    "relativePath": "tests/fixtures/ocr/wp-unified-rm-01-r2/media_1795865436937_b78e904d.jpg",
+    "sizeBytes": 71824,
+    "width": 1024,
+    "height": 576,
+    "mimeType": "image/jpeg",
+    "colorMode": "Format24bppRgb (RGB 24-bit)",
+    "dpi": 96,
+    "sha256": "12a0515f928f2cdd7df9f2546ed234b7e9570fbcf198bbc6eab876dfeadf7e5d",
+    "immutable": true
+  },
+  "groundTruth": {
+    "filename": "ground-truth-visual-verified.txt",
+    "encoding": "UTF-8 (Unicode NFC)",
+    "sha256": "659323e3568240ab24bdc43e5a052d11f89107a53716af9812d31cd14209a298",
+    "visualVerificationNotes": [
+      "Line 5 ends with semicolon ';' ('người đông gồm;'), not colon ':'.",
+      "Line 6 literally contains the original slide's Telex typo '+ Nguowif Stieng, Mạ, Mnong' (not '+ Người Stiêng, Mạ, Mnông').",
+      "Line 7 contains '+ Người Khmer (Khơ –me)' with a space before the en-dash.",
+      "Line 12 ends without a trailing period ('...dễ dung hòa và hội nhập').",
+      "Slide page number '31' appears in small font at bottom-right corner outside the main text block."
+    ]
+  }
+}
