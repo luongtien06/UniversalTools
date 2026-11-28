@@ -13,6 +13,7 @@
  */
 
 import { downloadManager } from '../../core/DownloadManager.js';
+import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../shared/lifecycle/executionContext.js';
 import {
   createDocumentIR,
@@ -38,6 +39,8 @@ import { preprocessImageForOcr, mapBboxToOriginal } from '../ocr/engine/ocrImage
 import {
   classifyOcrResult,
   extractWordsFromBlocks,
+  filterOcrArtifactsFromBlocks,
+  scoreOcrCandidate,
   OCR_RESULT_CLASSIFICATION
 } from '../ocr/engine/ocrResultClassifier.js';
 import { validateCapturedFrame } from './cameraStreamController.js';
@@ -584,27 +587,21 @@ export class CameraSessionService {
       // 4. Remap bounding boxes back to original captured image coordinates
       let mappedBlocks = remapOcrBlocks(engineResult.blocks, prep, sourceW, sourceH);
 
-      // 5. Semantic classification (incorporates Gate B imageQuality & preserves rawText)
+      // 5. Geometric artifact filter + semantic classification (preserves rawText)
+      let artifactReport = filterOcrArtifactsFromBlocks(mappedBlocks, engineResult.text);
       let classified = classifyOcrResult(
         { ...engineResult, blocks: mappedBlocks },
-        { imageQuality: prep.quality || null }
+        { imageQuality: prep.quality || null, artifactReport }
       );
 
-      // Controlled candidate evaluation for difficult camera captures (Gate C8, max 2 passes)
+      // Controlled candidate evaluation for difficult camera captures (Gate C8 / Gate D, max 2 passes)
+      const confThreshold = prep.quality?.blurCategory === 'MODERATELY_BLURRED' ? 88 : 82;
       if (
         Array.isArray(prep.candidates) &&
         prep.candidates.length > 0 &&
-        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < 82)
+        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < confThreshold)
       ) {
-        const scoreCandidate = (res, cls) => {
-          const st = cls.stats || {};
-          const conf = Number(res.confidence || 0);
-          const coh = Number(st.coherentWordRatio || 0);
-          const wCount = Number(st.coherentWordCount || 0);
-          const noise = Number(st.singleCharNoiseRatio || 0);
-          return conf * 0.55 + coh * 35 + Math.min(25, wCount * 0.6) - noise * 25;
-        };
-        let bestScore = scoreCandidate(engineResult, classified);
+        let bestScore = scoreOcrCandidate(engineResult, classified, artifactReport);
         for (const cand of prep.candidates.slice(0, 2)) {
           const candRes = await engine.recognize(cand.workerInput, {
             languages: [lang],
@@ -612,14 +609,16 @@ export class CameraSessionService {
             pathOverrides
           });
           const candBlocks = remapOcrBlocks(candRes.blocks, prep, sourceW, sourceH);
+          const candArtifacts = filterOcrArtifactsFromBlocks(candBlocks, candRes.text);
           const candCls = classifyOcrResult(
             { ...candRes, blocks: candBlocks },
-            { imageQuality: prep.quality || null }
+            { imageQuality: prep.quality || null, artifactReport: candArtifacts }
           );
-          const candScore = scoreCandidate(candRes, candCls);
-          if (candScore > bestScore + 2.5) {
+          const candScore = scoreOcrCandidate(candRes, candCls, candArtifacts);
+          if (candScore > bestScore + 2.0) {
             engineResult = candRes;
             mappedBlocks = candBlocks;
+            artifactReport = candArtifacts;
             classified = candCls;
             bestScore = candScore;
             pg.preprocessedImage.operations.push(`selected_candidate:${cand.label}`);
@@ -825,7 +824,12 @@ export class CameraSessionService {
     }
     const built = await buildReconstructedXlsxWorkbook(pageEntries, fileName);
     if (autoDownload) {
-      this.downloadMgr.downloadBlob(built.xlsxBlob, built.filename);
+      await mobileExportManager.exportDocument({
+        blob: built.xlsxBlob,
+        filename: built.filename,
+        format: 'xlsx',
+        fallbackDownloadMgr: this.downloadMgr
+      });
     }
     if (typeof onProgress === 'function') {
       onProgress(100, 'Xuất Camera Scan sang Excel thành công!');
@@ -930,7 +934,14 @@ export class CameraSessionService {
 
       const docxBlob = await buildDocxBlob(docIR, { title: fileName });
       const outputFileName = `${fileName}_scan.docx`;
-      if (autoDownload) this.downloadMgr.downloadBlob(docxBlob, outputFileName);
+      if (autoDownload) {
+        await mobileExportManager.exportDocument({
+          blob: docxBlob,
+          filename: outputFileName,
+          format: 'docx',
+          fallbackDownloadMgr: this.downloadMgr
+        });
+      }
 
       ctx.reportProgress(100, 'Xuất Camera Scan sang Word thành công!');
       ctx.complete({ filename: outputFileName, pageCount: pageIRs.length, size: docxBlob.size });
@@ -1017,7 +1028,14 @@ export class CameraSessionService {
       const built = await buildOcrPdf({ pages: exportPages, title: fileName });
       const { pdfBytes, pdfBlob } = built;
       const outputFileName = `${fileName}_scan.pdf`;
-      if (autoDownload) this.downloadMgr.downloadBlob(pdfBlob, outputFileName);
+      if (autoDownload) {
+        await mobileExportManager.exportDocument({
+          blob: pdfBlob,
+          filename: outputFileName,
+          format: 'pdf',
+          fallbackDownloadMgr: this.downloadMgr
+        });
+      }
 
       ctx.reportProgress(100, 'Xuất Camera Scan sang PDF thành công!');
       ctx.complete({ filename: outputFileName, pageCount: built.pageCount, size: pdfBlob.size });

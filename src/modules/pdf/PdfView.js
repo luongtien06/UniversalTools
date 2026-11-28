@@ -5,6 +5,7 @@
 
 import { t } from '../../i18n/index.js';
 import { downloadManager } from '../../core/DownloadManager.js';
+import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 import { errorHandler } from '../../core/ErrorHandler.js';
 import { PdfViewer } from '../../components/PdfViewer.js';
 import { loadPdfDocument } from './pdfEngine.js';
@@ -524,8 +525,20 @@ function renderWordSuccess(container, { docxBlob, filename, pageCount, textPages
     </div>
   `;
 
-  container.querySelector('#btn-download-docx-again')?.addEventListener('click', () => {
-    downloadManager.downloadBlob(docxBlob, filename);
+  const dlWordBtn = container.querySelector('#btn-download-docx-again');
+  dlWordBtn?.addEventListener('click', async () => {
+    if (dlWordBtn.disabled) return;
+    dlWordBtn.disabled = true;
+    try {
+      await mobileExportManager.exportDocument({
+        blob: docxBlob,
+        filename,
+        format: 'docx',
+        fallbackDownloadMgr: downloadManager
+      });
+    } finally {
+      dlWordBtn.disabled = false;
+    }
   });
 }
 
@@ -751,8 +764,20 @@ function renderExcelSuccess(container, { xlsxBlob, filename, pageCount, tableCou
     </div>
   `;
 
-  container.querySelector('#btn-download-xlsx-again')?.addEventListener('click', () => {
-    downloadManager.downloadBlob(xlsxBlob, filename);
+  const dlXlsxBtn = container.querySelector('#btn-download-xlsx-again');
+  dlXlsxBtn?.addEventListener('click', async () => {
+    if (dlXlsxBtn.disabled) return;
+    dlXlsxBtn.disabled = true;
+    try {
+      await mobileExportManager.exportDocument({
+        blob: xlsxBlob,
+        filename,
+        format: 'xlsx',
+        fallbackDownloadMgr: downloadManager
+      });
+    } finally {
+      dlXlsxBtn.disabled = false;
+    }
   });
 }
 

@@ -459,6 +459,20 @@
     "successMsg": "Đã xóa dữ liệu cục bộ thành công ({caches} bộ nhớ đệm, {files} tệp phiên). Ứng dụng đã đặt lại về mặc định.",
     "failedMsg": "Không thể xóa hoàn toàn dữ liệu cục bộ: {error}"
   },
+  "export": {
+    "preparing": "Đang chuẩn bị tài liệu để xuất...",
+    "ready": "Tài liệu đã sẵn sàng để tải xuống hoặc chia sẻ.",
+    "downloading": "Đã bắt đầu tải tệp xuống trình duyệt.",
+    "sharing": "Đang mở bảng chia sẻ hệ thống...",
+    "handedOff": "Đã chuyển tệp sang bảng chia sẻ của thiết bị.",
+    "cancelled": "Đã hủy thao tác xuất tệp.",
+    "failed": "Không thể xuất tệp. Vui lòng thử lại.",
+    "unsupported": "Trình duyệt không hỗ trợ tải tự động; hãy chạm nút Tải xuống hoặc Chia sẻ bên dưới.",
+    "iosFilesGuidance": "Trên iPhone/iPad: chạm \"Chia sẻ / Lưu vào Tệp\" rồi chọn \"Lưu vào Tệp\" (Save to Files).",
+    "tooLarge": "Tệp quá lớn hoặc thiết bị không đủ bộ nhớ để hoàn tất xuất.",
+    "downloadBtn": "Tải xuống tệp",
+    "shareBtn": "Chia sẻ / Lưu vào Tệp"
+  },
   "actions": {
     "cancel": "Hủy",
     "download": "Tải về",

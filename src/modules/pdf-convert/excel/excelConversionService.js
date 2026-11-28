@@ -7,6 +7,7 @@
 
 import { taskManager } from '../../../core/TaskManager.js';
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { errorHandler } from '../../../core/ErrorHandler.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { parsePageRange } from '../shared/pageRangeParser.js';
@@ -231,7 +232,12 @@ class ExcelConversionService {
       const outputFileName = `${cleanBaseName}_converted.xlsx`;
 
       if (autoDownload) {
-        downloadManager.downloadBlob(xlsxBlob, outputFileName);
+        await mobileExportManager.exportDocument({
+          blob: xlsxBlob,
+          filename: outputFileName,
+          format: 'xlsx',
+          fallbackDownloadMgr: downloadManager
+        });
       }
 
       reportProgress(100, 'Chuyển đổi PDF sang Excel thành công!');

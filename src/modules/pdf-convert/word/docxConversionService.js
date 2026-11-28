@@ -9,6 +9,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { parsePageRange } from '../shared/pageRangeParser.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
@@ -270,7 +271,12 @@ class DocxConversionService {
       const outputFileName = `${baseName}_converted.docx`;
 
       if (autoDownload) {
-        downloadManager.downloadBlob(docxBlob, outputFileName);
+        await mobileExportManager.exportDocument({
+          blob: docxBlob,
+          filename: outputFileName,
+          format: 'docx',
+          fallbackDownloadMgr: downloadManager
+        });
       }
 
       // 10. Compute transparent structural metrics

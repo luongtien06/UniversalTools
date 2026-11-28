@@ -459,6 +459,20 @@
     "successMsg": "Cleared local application data ({caches} cache buckets, {files} session files). Settings reset to defaults.",
     "failedMsg": "Could not completely clear local data: {error}"
   },
+  "export": {
+    "preparing": "Preparing document for export...",
+    "ready": "Document is ready to download or share.",
+    "downloading": "File download initiated in browser.",
+    "sharing": "Opening system share sheet...",
+    "handedOff": "File handed off to device share sheet.",
+    "cancelled": "Export cancelled by user.",
+    "failed": "Unable to export file. Please try again.",
+    "unsupported": "Automatic download is unavailable in this browser; tap Download or Share below.",
+    "iosFilesGuidance": "On iPhone/iPad: tap \"Share / Save to Files\", then choose \"Save to Files\".",
+    "tooLarge": "File is too large or device memory is insufficient to complete export.",
+    "downloadBtn": "Download file",
+    "shareBtn": "Share / Save to Files"
+  },
   "actions": {
     "cancel": "Cancel",
     "download": "Download",

@@ -13,6 +13,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { loadVerifiedFontStyle } from '../../../shared/fonts/fontAssetManager.js';
 import { OCR_WORKFLOW_ERROR_CODES, OcrWorkflowError } from './ocrWorkflowErrors.js';
 import { normalizeVietnameseOcrUnicode } from './ocrTextExporter.js';
@@ -357,16 +358,25 @@ export async function exportOcrAsPdf({
   const built = await buildOcrPdf({ pages, title });
   const filename = downloadMgr.generateSafeFileName(sourceFileName || 'ocr-output', 'ocr', 'pdf');
   let downloaded = false;
+  let exportDelivery = null;
   if (autoDownload) {
-    downloaded = downloadMgr.downloadBlob(built.pdfBlob, filename);
-    if (!downloaded) {
-      throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, 'DownloadManager returned false');
+    try {
+      exportDelivery = await mobileExportManager.exportDocument({
+        blob: built.pdfBlob,
+        filename,
+        format: 'pdf',
+        fallbackDownloadMgr: downloadMgr
+      });
+      downloaded = exportDelivery.status !== 'EXPORT_FAILED';
+    } catch (err) {
+      throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, err?.message || 'PDF export failed');
     }
   }
   return {
     ...built,
     filename,
     sizeBytes: built.pdfBlob.size,
-    downloaded
+    downloaded,
+    exportDelivery
   };
 }

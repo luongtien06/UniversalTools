@@ -1053,6 +1053,83 @@ export function applyUnsharpMaskRgba(rgba, width, height, amount = 0.6, threshol
 }
 
 /**
+ * Gate D (WP-OCR-RM-04): O(N) separable multi-radius unsharp mask on luminance.
+ * Effectively restores stroke boundaries and Vietnamese diacritic separation on
+ * slightly/moderately blurred, defocused, and motion-blurred documents where a
+ * 3x3 (radius-1) kernel is too narrow. Thresholded to avoid amplifying flat noise.
+ */
+export function applyMultiRadiusUnsharpRgba(rgba, width, height, radius = 2, amount = 1.2, threshold = 5) {
+  const r = Math.max(1, Math.min(5, Math.round(radius)));
+  const n = width * height;
+  const gray = new Float32Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    gray[i] = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+  }
+
+  // O(N) sliding-window horizontal box blur
+  const tmp = new Float32Array(n);
+  for (let y = 0; y < height; y++) {
+    const off = y * width;
+    let sum = 0;
+    let count = 0;
+    for (let x = 0; x <= Math.min(width - 1, r); x++) {
+      sum += gray[off + x];
+      count += 1;
+    }
+    for (let x = 0; x < width; x++) {
+      tmp[off + x] = sum / count;
+      const addX = x + r + 1;
+      const remX = x - r;
+      if (addX < width) {
+        sum += gray[off + addX];
+        count += 1;
+      }
+      if (remX >= 0) {
+        sum -= gray[off + remX];
+        count -= 1;
+      }
+    }
+  }
+
+  // O(N) sliding-window vertical box blur
+  const blur = new Float32Array(n);
+  for (let x = 0; x < width; x++) {
+    let sum = 0;
+    let count = 0;
+    for (let y = 0; y <= Math.min(height - 1, r); y++) {
+      sum += tmp[y * width + x];
+      count += 1;
+    }
+    for (let y = 0; y < height; y++) {
+      blur[y * width + x] = sum / count;
+      const addY = y + r + 1;
+      const remY = y - r;
+      if (addY < height) {
+        sum += tmp[addY * width + x];
+        count += 1;
+      }
+      if (remY >= 0) {
+        sum -= tmp[remY * width + x];
+        count -= 1;
+      }
+    }
+  }
+
+  const out = new Uint8ClampedArray(n * 4);
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const diff = gray[i] - blur[i];
+    const v = Math.abs(diff) >= threshold
+      ? Math.max(0, Math.min(255, Math.round(gray[i] + amount * diff)))
+      : Math.round(gray[i]);
+    out[p] = v;
+    out[p + 1] = v;
+    out[p + 2] = v;
+    out[p + 3] = 255;
+  }
+  return out;
+}
+
+/**
  * Gate C6: Softened Bradley-Roth adaptive thresholding candidate for difficult uneven-lighting
  * or low-contrast images. Preserves thin diacritic strokes by using a conservative ratio.
  */
@@ -1406,16 +1483,45 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   let workH = height;
   let mutated = false;
   let appliedDeskewDeg = 0;
+  let preIllumRgba = null;
+  let preIllumW = width;
+  let preIllumH = height;
+  let illumAppliedBeforeDeskew = false;
+
+  // Step 0 (WP-OCR-RM-04): When BOTH uneven illumination AND skew are present, normalize
+  // illumination BEFORE deskew rotation so rotation fills corners with clean white (255,255,255)
+  // and never creates dark diagonal wedge seams that Tesseract misreads as stray characters.
+  if (
+    quality.hasUnevenIllumination &&
+    quality.shouldDeskew &&
+    Math.abs(quality.appliedSkewCorrectionDeg) >= 0.8 &&
+    !quality.traits.isDarkBackground
+  ) {
+    preIllumRgba = workRgba;
+    preIllumW = workW;
+    preIllumH = workH;
+    workRgba = normalizeIlluminationRgba(workRgba, workW, workH);
+    mutated = true;
+    illumAppliedBeforeDeskew = true;
+    operations.push('illumination_normalization');
+  }
 
   // Step 1 (Gate C2): Automatic deskew BEFORE border suppression and text-line height estimation
   if (quality.shouldDeskew && Math.abs(quality.appliedSkewCorrectionDeg) >= 0.8) {
-    const rot = rotateRgba(workRgba, workW, workH, quality.appliedSkewCorrectionDeg);
+    const fillRgb = illumAppliedBeforeDeskew ? [255, 255, 255] : null;
+    const rot = rotateRgba(workRgba, workW, workH, quality.appliedSkewCorrectionDeg, fillRgb);
     workRgba = rot.rgba;
     workW = rot.width;
     workH = rot.height;
     mutated = true;
     appliedDeskewDeg = quality.appliedSkewCorrectionDeg;
     operations.push(`deskew_${appliedDeskewDeg > 0 ? '+' : ''}${appliedDeskewDeg}deg`);
+    if (preIllumRgba) {
+      const rotPre = rotateRgba(preIllumRgba, preIllumW, preIllumH, quality.appliedSkewCorrectionDeg);
+      preIllumRgba = rotPre.rgba;
+      preIllumW = rotPre.width;
+      preIllumH = rotPre.height;
+    }
   }
 
   // Re-evaluate characteristics after deskew (since tilted text lines are now horizontal)
@@ -1443,7 +1549,6 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   }
 
   // Step 4 (Gate C5): Uneven illumination normalization OR low-contrast stretch OR dark-bg inversion
-  let preIllumRgba = null;
   if (postTraits.isDarkBackground) {
     const out = new Uint8ClampedArray(workRgba.length);
     const darkFloor = Math.min(120, Math.round(postTraits.bgLum + (postTraits.p98 - postTraits.bgLum) * 0.44));
@@ -1458,12 +1563,14 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     workRgba = out;
     mutated = true;
     operations.push('invert_dark_background');
-  } else if (quality.hasUnevenIllumination) {
+  } else if (quality.hasUnevenIllumination && !illumAppliedBeforeDeskew) {
     preIllumRgba = workRgba;
+    preIllumW = workW;
+    preIllumH = workH;
     workRgba = normalizeIlluminationRgba(workRgba, workW, workH);
     mutated = true;
     operations.push('illumination_normalization');
-  } else if (postTraits.isLowContrast) {
+  } else if (postTraits.isLowContrast && !illumAppliedBeforeDeskew && quality.blurCategory !== BLUR_CATEGORY.MODERATELY_BLURRED) {
     const out = new Uint8ClampedArray(workRgba.length);
     const low = Math.max(0, postTraits.p2 - 4);
     const high = Math.min(255, postTraits.p98 + 4);
@@ -1516,28 +1623,39 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     mutated = true;
   }
 
-  // Step 6 (Gate C5): Conservative unsharp mask for slightly/moderately blurred text (after upscaling)
+  // Step 6 (Gate D / WP-OCR-RM-04): Multi-radius unsharp mask for slightly/moderately blurred text
+  const preSharpenRgba = workRgba;
   if (quality.blurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED) {
-    workRgba = applyUnsharpMaskRgba(workRgba, workW, workH, 0.30, 10);
+    workRgba = applyMultiRadiusUnsharpRgba(workRgba, workW, workH, 2, 0.85, 6);
     mutated = true;
-    operations.push('unsharp_0.3');
+    operations.push('multi_unsharp_r2_0.85');
   } else if (quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED) {
-    // Gentle sharpening with higher threshold avoids thickening inner vowel bowls on moderate blur
-    workRgba = applyUnsharpMaskRgba(workRgba, workW, workH, 0.25, 16);
+    workRgba = applyMultiRadiusUnsharpRgba(workRgba, workW, workH, 3, 2.0, 4);
     mutated = true;
-    operations.push('unsharp_0.25');
+    operations.push('multi_unsharp_r3_2.0');
   }
 
-  // Step 7 (Gate D3): Input-aware Page Segmentation Mode recommendation
-  // PSM 3 (auto) handles multi-region, UI borders, and mixed layouts;
-  // PSM 6 (single uniform text block) helps moderately blurred or noisy single-block documents.
-  const recommendedPsm = (hadBorders || postTraits.textBandCount >= 6) ? 3 : 3;
+  // Step 7 (Gate B / WP-OCR-RM-04): Input-aware Page Segmentation Mode recommendation
+  // PSM 3 (auto) handles UI borders, deskewed pages, perspective, and sparse/multi-region layouts;
+  // PSM 6 (single uniform text block) preserves all lines on moderately blurred or dense 5+ line
+  // un-tilted Vietnamese blocks without dropping short/diacritic lines.
+  const isDenseUniformBlock =
+    !hadBorders &&
+    !quality.hasPerspectiveDistortion &&
+    appliedDeskewDeg === 0 &&
+    postTraits.textBandCount >= 5 &&
+    postTraits.textBandCount <= 12;
+  const recommendedPsm = (
+    quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED ||
+    isDenseUniformBlock
+  ) ? 6 : 3;
 
-  // Step 8 (Gate C8): Controlled fallback candidates ONLY for difficult images (max 2)
+  // Step 8 (Gate C8 / Gate D): Controlled fallback candidates ONLY for difficult images (max 2)
   const candidates = [];
   const isDifficult =
     options.generateCandidates !== false && (
       quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED ||
+      quality.blurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED ||
       quality.hasUnevenIllumination ||
       quality.isLowContrast ||
       hadBorders ||
@@ -1545,8 +1663,15 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     );
 
   if (isDifficult && workW * workH <= MAX_PREPROCESS_PIXELS) {
-    // Candidate 1: Adaptive thresholded version for uneven lighting / moderate blur / borders
-    if (quality.hasUnevenIllumination || quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED || quality.isLowContrast) {
+    // Candidate 1 for moderate blur: stronger multi-radius deblur with PSM 6
+    if (quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED) {
+      candidates.push({
+        label: 'strong_unsharp_r3_psm6',
+        rgba: applyMultiRadiusUnsharpRgba(preSharpenRgba, workW, workH, 3, 2.1, 4),
+        width: workW,
+        height: workH,
+        psm: 6
+      });
       candidates.push({
         label: 'adaptive_threshold_psm6',
         rgba: applyAdaptiveThresholdRgba(workRgba, workW, workH, 20, 0.11),
@@ -1554,29 +1679,41 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
         height: workH,
         psm: 6
       });
-    }
-    // Candidate 2: Same enhanced grayscale with PSM 6 (uniform block) when borders or deskew present
-    if (hadBorders || appliedDeskewDeg !== 0 || quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED) {
-      candidates.push({
-        label: 'enhanced_gray_psm6',
-        rgba: workRgba,
-        width: workW,
-        height: workH,
-        psm: 6
-      });
-    }
-    // Candidate 3 (fallback if illumination normalization was too aggressive): contrast-stretched unnormalized
-    if (preIllumRgba && candidates.length < 2) {
-      const altResized = (scale !== 1 || pad !== 0)
-        ? resizeAndPadRgba(preIllumRgba, width, height, scale, pad, [255, 255, 255])
-        : { rgba: preIllumRgba, width: workW, height: workH };
-      candidates.push({
-        label: 'deskew_without_illum',
-        rgba: altResized.rgba,
-        width: altResized.width,
-        height: altResized.height,
-        psm: 3
-      });
+    } else {
+      // Candidate 1: Adaptive thresholded version for uneven lighting / low contrast
+      if (quality.hasUnevenIllumination || quality.isLowContrast) {
+        candidates.push({
+          label: 'adaptive_threshold_psm6',
+          rgba: applyAdaptiveThresholdRgba(workRgba, workW, workH, 20, 0.11),
+          width: workW,
+          height: workH,
+          psm: 6
+        });
+      }
+      // Candidate 2: Alternate PSM (3 vs 6) on the same enhanced grayscale
+      if (hadBorders || appliedDeskewDeg !== 0 || quality.blurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED) {
+        const altPsm = recommendedPsm === 6 ? 3 : 6;
+        candidates.push({
+          label: `enhanced_gray_psm${altPsm}`,
+          rgba: workRgba,
+          width: workW,
+          height: workH,
+          psm: altPsm
+        });
+      }
+      // Candidate 3 (fallback if illumination normalization was too aggressive): contrast-stretched unnormalized
+      if (preIllumRgba && candidates.length < 2) {
+        const altResized = (scale !== 1 || pad !== 0)
+          ? resizeAndPadRgba(preIllumRgba, preIllumW, preIllumH, scale, pad, [255, 255, 255])
+          : { rgba: preIllumRgba, width: preIllumW, height: preIllumH };
+        candidates.push({
+          label: 'deskew_without_illum',
+          rgba: altResized.rgba,
+          width: altResized.width,
+          height: altResized.height,
+          psm: 3
+        });
+      }
     }
   }
 

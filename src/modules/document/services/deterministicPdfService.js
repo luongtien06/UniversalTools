@@ -12,6 +12,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
 import { loadVerifiedFontFamily, resolveBundledFontFamily } from '../../../shared/fonts/fontAssetManager.js';
 import {
@@ -567,9 +568,16 @@ export class DeterministicPdfService {
         .replace(/^_+|_+$/g, '') || 'document';
       const outputFileName = `${baseName}_converted.pdf`;
 
+      let exportDelivery = null;
       if (autoDownload) {
-        const downloadOk = downloadManager.downloadBlob(pdfBlob, outputFileName);
-        if (!downloadOk) {
+        try {
+          exportDelivery = await mobileExportManager.exportDocument({
+            blob: pdfBlob,
+            filename: outputFileName,
+            format: 'pdf',
+            fallbackDownloadMgr: downloadManager
+          });
+        } catch {
           throw new DocxError(DOCX_ERROR_CODES.DOCX_CONVERSION_FAILED, 'Không thể khởi tạo tải xuống tệp PDF.');
         }
       }

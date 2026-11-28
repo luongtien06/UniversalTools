@@ -7,6 +7,7 @@
 
 import { taskManager } from '../../../core/TaskManager.js';
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { errorHandler } from '../../../core/ErrorHandler.js';
 import { loadPdfDocument, PdfEngineError } from '../../pdf/pdfEngine.js';
 import { parsePageRange } from '../../pdf-convert/shared/pageRangeParser.js';
@@ -24,7 +25,11 @@ import { ocrAssetManager } from '../engine/OcrAssetManager.js';
 import { normalizeLanguages } from '../engine/OcrWorkerAdapter.js';
 import { DEFAULT_OCR_LIMITS, isLowMemoryOrMobileDevice } from '../engine/ocrConfig.js';
 import { OCR_ERROR_CODES, OcrError, sanitizeOcrErrorMessage } from '../engine/ocrErrors.js';
-import { classifyOcrResult, OCR_RESULT_CLASSIFICATION } from '../engine/ocrResultClassifier.js';
+import {
+  classifyOcrResult,
+  filterOcrArtifactsFromBlocks,
+  OCR_RESULT_CLASSIFICATION
+} from '../engine/ocrResultClassifier.js';
 import { preprocessImageForOcr, mapBboxToOriginal } from '../engine/ocrImagePreprocessor.js';
 import {
   createDocumentIR,
@@ -679,7 +684,11 @@ export class OcrPdfWorkflowService {
               })
             : (Array.isArray(engineRes.blocks) ? engineRes.blocks : []);
 
-          const classified = classifyOcrResult({ ...engineRes, blocks: remappedBlocks });
+          const artifactReport = filterOcrArtifactsFromBlocks(remappedBlocks, engineRes.text);
+          const classified = classifyOcrResult(
+            { ...engineRes, blocks: remappedBlocks },
+            { imageQuality: prep.quality || null, artifactReport, locale: options.locale }
+          );
           const cleanText = formatImageOcrText(classified.displayText);
           const rawCleanText = formatImageOcrText(classified.rawText);
           const pageWarnings = [...classified.warnings];
@@ -1091,14 +1100,21 @@ export class OcrPdfWorkflowService {
       const docxBlob = await buildDocxBlob(docIR, { title });
       const filename = this.downloadMgr.generateSafeFileName(title, 'ocr', 'docx');
       const autoDownload = options.autoDownload !== false;
+      let exportDelivery = null;
       if (autoDownload) {
-        this.downloadMgr.downloadBlob(docxBlob, filename);
+        exportDelivery = await mobileExportManager.exportDocument({
+          blob: docxBlob,
+          filename,
+          format: 'docx',
+          fallbackDownloadMgr: this.downloadMgr
+        });
       }
       return {
         docxBlob,
         filename,
         pageCount: pageIRs.length,
-        size: docxBlob.size
+        size: docxBlob.size,
+        exportDelivery
       };
     } catch (err) {
       throw normalizePdfWorkflowError(

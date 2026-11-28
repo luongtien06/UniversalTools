@@ -11,6 +11,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { renderPageToImageBlob } from '../shared/imageRenderPipeline.js';
@@ -284,7 +285,12 @@ class ScanToExcelService {
       const outputFileName = `${cleanBase}_excel.xlsx`;
 
       if (autoDownload) {
-        downloadManager.downloadBlob(xlsxBlob, outputFileName);
+        await mobileExportManager.exportDocument({
+          blob: xlsxBlob,
+          filename: outputFileName,
+          format: 'xlsx',
+          fallbackDownloadMgr: downloadManager
+        });
       }
 
       const result = {

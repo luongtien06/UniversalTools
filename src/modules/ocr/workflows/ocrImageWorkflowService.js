@@ -13,7 +13,12 @@ import { ocrAssetManager } from '../engine/OcrAssetManager.js';
 import { normalizeLanguages } from '../engine/OcrWorkerAdapter.js';
 import { OCR_ERROR_CODES, OcrError } from '../engine/ocrErrors.js';
 import { preprocessImageForOcr, mapBboxToOriginal } from '../engine/ocrImagePreprocessor.js';
-import { classifyOcrResult, OCR_RESULT_CLASSIFICATION } from '../engine/ocrResultClassifier.js';
+import {
+  classifyOcrResult,
+  filterOcrArtifactsFromBlocks,
+  scoreOcrCandidate,
+  OCR_RESULT_CLASSIFICATION
+} from '../engine/ocrResultClassifier.js';
 import {
   OCR_WORKFLOW_ERROR_CODES,
   OcrWorkflowError,
@@ -276,35 +281,31 @@ export class OcrImageWorkflowService {
       };
 
       let mappedBlocks = remapBlocks(engineResult.blocks);
+      let artifactReport = filterOcrArtifactsFromBlocks(mappedBlocks, engineResult.text);
       let classified = classifyOcrResult(
         { ...engineResult, blocks: mappedBlocks },
-        { imageQuality: prep.quality }
+        { imageQuality: prep.quality, artifactReport, locale: options.locale }
       );
       const appliedOperations = Array.isArray(prep.operations) ? [...prep.operations] : [];
       let selectedPsm = primaryPsm;
+      let candidateCount = 1;
 
-      // Controlled candidate evaluation for difficult images (Gate C8, max 2 fallback passes)
+      // Controlled candidate evaluation for difficult images (Gate C8 / Gate D, max 2 fallback passes)
+      const confThreshold = prep.quality?.blurCategory === 'MODERATELY_BLURRED' ? 88 : 82;
       const shouldTryCandidates =
         options.evaluateCandidates !== false &&
         Array.isArray(prep.candidates) &&
         prep.candidates.length > 0 &&
-        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < 82);
+        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < confThreshold);
 
       if (shouldTryCandidates) {
-        const scoreCandidate = (res, cls) => {
-          const st = cls.stats || {};
-          const conf = Number(res.confidence || 0);
-          const coh = Number(st.coherentWordRatio || 0);
-          const words = Number(st.coherentWordCount || 0);
-          const noise = Number(st.singleCharNoiseRatio || 0);
-          return conf * 0.55 + coh * 35 + Math.min(25, words * 0.6) - noise * 25;
-        };
-        let bestScore = scoreCandidate(engineResult, classified);
+        let bestScore = scoreOcrCandidate(engineResult, classified, artifactReport);
 
         for (const cand of prep.candidates.slice(0, 2)) {
           if (runToken !== this.workflowRunToken) {
             throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale run cancelled during candidate evaluation');
           }
+          candidateCount += 1;
           const candPsm = cand.psm ?? primaryPsm;
           const candRes = await this.engine.recognize(cand.workerInput, {
             languages: langArray,
@@ -315,14 +316,16 @@ export class OcrImageWorkflowService {
             throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale candidate result suppressed');
           }
           const candBlocks = remapBlocks(candRes.blocks);
+          const candArtifacts = filterOcrArtifactsFromBlocks(candBlocks, candRes.text);
           const candCls = classifyOcrResult(
             { ...candRes, blocks: candBlocks },
-            { imageQuality: prep.quality }
+            { imageQuality: prep.quality, artifactReport: candArtifacts, locale: options.locale }
           );
-          const candScore = scoreCandidate(candRes, candCls);
-          if (candScore > bestScore + 2.5) {
+          const candScore = scoreOcrCandidate(candRes, candCls, candArtifacts);
+          if (candScore > bestScore + 2.0) {
             engineResult = candRes;
             mappedBlocks = candBlocks;
+            artifactReport = candArtifacts;
             classified = candCls;
             bestScore = candScore;
             selectedPsm = candPsm;
@@ -351,6 +354,7 @@ export class OcrImageWorkflowService {
         isReliable: classified.isReliable,
         hasUncertainText: classified.hasUncertainText,
         qualityStats: classified.stats,
+        artifactFilter: artifactReport,
         imageQuality: prep.quality || null,
         blocks: mappedBlocks,
         imageDimensions: { width: meta.width, height: meta.height },
@@ -362,7 +366,8 @@ export class OcrImageWorkflowService {
           appliedDeskewDeg: prep.appliedDeskewDeg || 0,
           outputWidth: prep.outputWidth || meta.width,
           outputHeight: prep.outputHeight || meta.height,
-          pageSegMode: selectedPsm
+          pageSegMode: selectedPsm,
+          candidateCount
         },
         timings: {
           decodeMs: prep.decodeMs || 0,

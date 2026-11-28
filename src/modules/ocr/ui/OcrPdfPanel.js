@@ -574,35 +574,59 @@ export function createPdfPanelController(options = {}) {
     }, { signal });
 
     exportBtn?.addEventListener('click', async () => {
-      if (!uiState.result) return;
+      if (!uiState.result || exportBtn.disabled) return;
+      exportBtn.disabled = true;
+      uiState.errorMsg = '';
+      uiState.progressMsg = t('export.preparing');
+      syncDom(mountToken);
       const svc = await ensureService();
       try {
         svc.exportResultAsTxt(uiState.result);
+        uiState.progressMsg = t('export.downloading');
+        syncDom(mountToken);
       } catch (err) {
         uiState.errorMsg = err?.message || String(err);
         syncDom(mountToken);
+      } finally {
+        exportBtn.disabled = false;
       }
     }, { signal });
 
     exportDocxBtn?.addEventListener('click', async () => {
-      if (!uiState.result) return;
+      if (!uiState.result || exportDocxBtn.disabled) return;
+      exportDocxBtn.disabled = true;
+      uiState.errorMsg = '';
+      uiState.progressMsg = t('export.preparing');
+      syncDom(mountToken);
       const svc = await ensureService();
       try {
-        await svc.exportResultAsDocx(uiState.result);
+        const res = await svc.exportResultAsDocx(uiState.result);
+        uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
+        syncDom(mountToken);
       } catch (err) {
         uiState.errorMsg = err?.message || String(err);
         syncDom(mountToken);
+      } finally {
+        exportDocxBtn.disabled = false;
       }
     }, { signal });
 
     exportPdfBtn?.addEventListener('click', async () => {
-      if (!uiState.result) return;
+      if (!uiState.result || exportPdfBtn.disabled) return;
+      exportPdfBtn.disabled = true;
+      uiState.errorMsg = '';
+      uiState.progressMsg = t('export.preparing');
+      syncDom(mountToken);
       const svc = await ensureService();
       try {
-        await svc.exportResultAsPdf(uiState.result, { mode: 'text' });
+        const res = await svc.exportResultAsPdf(uiState.result, { mode: 'text' });
+        uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
+        syncDom(mountToken);
       } catch (err) {
         uiState.errorMsg = err?.message || String(err);
         syncDom(mountToken);
+      } finally {
+        exportPdfBtn.disabled = false;
       }
     }, { signal });
 
