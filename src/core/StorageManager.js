@@ -165,7 +165,11 @@ class StorageManager {
   }
 
   async requestPersistence() {
-    if (navigator.storage && navigator.storage.persist) {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.storage &&
+      typeof navigator.storage.persist === 'function'
+    ) {
       try {
         const isPersisted = await navigator.storage.persist();
         console.log('[StorageManager] Storage persistence granted:', isPersisted);
@@ -177,22 +181,49 @@ class StorageManager {
     return false;
   }
 
+  /**
+   * Returns browser storage usage and quota estimates via the Storage API.
+   * In non-browser runtimes (e.g. Node.js) or environments where
+   * navigator.storage.estimate is unavailable or rejects, returns a
+   * deterministic fallback with `quotaMB: 'N/A'` and `supported: false`
+   * so callers can distinguish unavailable measurements from real readings.
+   */
   async getStorageEstimate() {
-    if (navigator.storage && navigator.storage.estimate) {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.storage &&
+      typeof navigator.storage.estimate === 'function'
+    ) {
       try {
         const estimate = await navigator.storage.estimate();
+        const usageBytes =
+          typeof estimate?.usage === 'number' && Number.isFinite(estimate.usage) && estimate.usage >= 0
+            ? estimate.usage
+            : 0;
+        const quotaBytes =
+          typeof estimate?.quota === 'number' && Number.isFinite(estimate.quota) && estimate.quota >= 0
+            ? estimate.quota
+            : 0;
         return {
-          usageBytes: estimate.usage || 0,
-          quotaBytes: estimate.quota || 0,
-          usageMB: ((estimate.usage || 0) / (1024 * 1024)).toFixed(1),
-          quotaMB: ((estimate.quota || 0) / (1024 * 1024)).toFixed(1),
-          percent: estimate.quota ? Math.round((estimate.usage / estimate.quota) * 100) : 0
+          usageBytes,
+          quotaBytes,
+          usageMB: (usageBytes / (1024 * 1024)).toFixed(1),
+          quotaMB: (quotaBytes / (1024 * 1024)).toFixed(1),
+          percent: quotaBytes > 0 ? Math.round((usageBytes / quotaBytes) * 100) : 0,
+          supported: true
         };
       } catch (err) {
         console.warn('[StorageManager] Could not get estimate:', err);
       }
     }
-    return { usageBytes: 0, quotaBytes: 0, usageMB: '0', quotaMB: 'N/A', percent: 0 };
+    return {
+      usageBytes: 0,
+      quotaBytes: 0,
+      usageMB: '0',
+      quotaMB: 'N/A',
+      percent: 0,
+      supported: false
+    };
   }
 }
 
