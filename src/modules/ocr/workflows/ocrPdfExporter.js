@@ -369,11 +369,13 @@ export async function exportOcrAsPdf({
     try {
       exportDelivery = await mobileExportManager.exportDocument({
         blob: built.pdfBlob,
+        bytes: built.pdfBytes,
         filename,
         format: 'pdf',
+        artifactKey: 'ocr_pdf_export',
         fallbackDownloadMgr: downloadMgr
       });
-      downloaded = exportDelivery.status !== 'EXPORT_FAILED';
+      downloaded = exportDelivery.status !== 'EXPORT_FAILED' && exportDelivery.status !== 'EXPORT_CANCELLED';
     } catch (err) {
       throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, err?.message || 'PDF export failed');
     }

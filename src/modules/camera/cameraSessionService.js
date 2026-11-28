@@ -13,7 +13,7 @@
  */
 
 import { downloadManager } from '../../core/DownloadManager.js';
-import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
+import { mobileExportManager, buildExportFilename } from '../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../shared/lifecycle/executionContext.js';
 import {
   createDocumentIR,
@@ -251,10 +251,15 @@ export class CameraSessionService {
   constructor(deps = {}) {
     this.pages = [];
     this.pageCounter = 0;
+    this.revision = 0;
     this.activePageId = null;
     this.ocrEngine = deps.ocrEngineService || null;
     this.preprocessFn = deps.preprocessImageForOcr || preprocessImageForOcr;
     this.downloadMgr = deps.downloadManager || downloadManager;
+  }
+
+  getRevision() {
+    return this.revision;
   }
 
   _disposePageOcrPreview(pg) {
@@ -303,6 +308,7 @@ export class CameraSessionService {
 
     this.pages.push(record);
     this.activePageId = record.id;
+    this.revision += 1;
     return record;
   }
 
@@ -409,6 +415,7 @@ export class CameraSessionService {
     const normalized = String(nextText ?? '').normalize('NFC');
     pg.editedText = normalized;
     pg.previewText = normalized;
+    this.revision += 1;
     return pg;
   }
 
@@ -420,6 +427,7 @@ export class CameraSessionService {
     if (!pg) return null;
     pg.editedText = null;
     pg.previewText = pg.processedText;
+    this.revision += 1;
     return pg;
   }
 
@@ -429,6 +437,7 @@ export class CameraSessionService {
     }
     const [moved] = this.pages.splice(fromIndex, 1);
     this.pages.splice(toIndex, 0, moved);
+    this.revision += 1;
     return true;
   }
 
@@ -438,6 +447,7 @@ export class CameraSessionService {
     pg.rotation = (pg.rotation + deltaDeg + 360) % 360;
     // Rotation invalidates prior OCR bounding boxes & results
     this._resetPageOcr(pg);
+    this.revision += 1;
     return pg;
   }
 
@@ -484,6 +494,7 @@ export class CameraSessionService {
     pg.preset = preset;
     pg.quality = assessImageQuality(rgbaToGrayscale(rgba, w, h), w, h);
     this._resetPageOcr(pg);
+    this.revision += 1;
     return pg;
   }
 
@@ -499,6 +510,7 @@ export class CameraSessionService {
     if (this.activePageId === pageId) {
       this.activePageId = this.pages.length > 0 ? this.pages[this.pages.length - 1].id : null;
     }
+    this.revision += 1;
     return true;
   }
 
@@ -512,6 +524,10 @@ export class CameraSessionService {
     }
     this.pages = [];
     this.activePageId = null;
+    this.revision += 1;
+    mobileExportManager.invalidateArtifact('f4_camera_excel');
+    mobileExportManager.invalidateArtifact('f4_camera_word');
+    mobileExportManager.invalidateArtifact('f4_camera_pdf');
   }
 
   async _getOcrEngine(overrideEngine = null) {
@@ -663,6 +679,7 @@ export class CameraSessionService {
         pg.ocrStatus = CAMERA_OCR_STATUS.COMPLETED;
       }
 
+      this.revision += 1;
       return this.getInspectableState(pg.id);
     } catch (err) {
       pg.ocrStatus = CAMERA_OCR_STATUS.FAILED;
@@ -830,8 +847,11 @@ export class CameraSessionService {
     if (autoDownload) {
       exportDelivery = await mobileExportManager.exportDocument({
         blob: built.xlsxBlob,
+        bytes: built.xlsxBytes,
         filename: built.filename,
         format: 'xlsx',
+        artifactKey: 'f4_camera_excel',
+        sourceFingerprint: `rev_${this.revision}_${lang}_excel`,
         fallbackDownloadMgr: this.downloadMgr
       });
     }
@@ -938,13 +958,15 @@ export class CameraSessionService {
       });
 
       const docxBlob = await buildDocxBlob(docIR, { title: fileName });
-      const outputFileName = `${fileName}_scan.docx`;
+      const outputFileName = buildExportFilename(fileName, 'scan', 'docx', 'camera_scan');
       let exportDelivery = null;
       if (autoDownload) {
         exportDelivery = await mobileExportManager.exportDocument({
           blob: docxBlob,
           filename: outputFileName,
           format: 'docx',
+          artifactKey: 'f4_camera_word',
+          sourceFingerprint: `rev_${this.revision}_${language}_word`,
           fallbackDownloadMgr: this.downloadMgr
         });
       }
@@ -1033,13 +1055,16 @@ export class CameraSessionService {
       ctx.reportProgress(90, 'Đang xuất tệp PDF...');
       const built = await buildOcrPdf({ pages: exportPages, title: fileName });
       const { pdfBytes, pdfBlob } = built;
-      const outputFileName = `${fileName}_scan.pdf`;
+      const outputFileName = buildExportFilename(fileName, 'scan', 'pdf', 'camera_scan');
       let exportDelivery = null;
       if (autoDownload) {
         exportDelivery = await mobileExportManager.exportDocument({
           blob: pdfBlob,
+          bytes: pdfBytes,
           filename: outputFileName,
           format: 'pdf',
+          artifactKey: 'f4_camera_pdf',
+          sourceFingerprint: `rev_${this.revision}_${language}_pdf_${embedOriginalImage ? 'img' : 'txt'}`,
           fallbackDownloadMgr: this.downloadMgr
         });
       }

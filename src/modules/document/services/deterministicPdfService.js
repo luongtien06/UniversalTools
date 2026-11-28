@@ -12,7 +12,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
-import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
+import { mobileExportManager, buildExportFilename } from '../../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
 import { loadVerifiedFontFamily, resolveBundledFontFamily } from '../../../shared/fonts/fontAssetManager.js';
 import {
@@ -561,24 +561,25 @@ export class DeterministicPdfService {
       const effectiveName = (sourceFileName && sourceFileName !== 'document.docx')
         ? sourceFileName
         : (validation.fileName || 'document.docx');
-      const baseName = effectiveName
-        .replace(/\.docx$/i, '')
-        .replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9]/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'document';
-      const outputFileName = `${baseName}_converted.pdf`;
+      const outputFileName = buildExportFilename(effectiveName, 'converted', 'pdf', 'document');
 
       let exportDelivery = null;
       if (autoDownload) {
         try {
           exportDelivery = await mobileExportManager.exportDocument({
             blob: pdfBlob,
+            bytes: pdfBytes,
             filename: outputFileName,
             format: 'pdf',
+            artifactKey: 'f2_docx_to_pdf',
+            sourceFingerprint: `${effectiveName}:${validation.arrayBuffer.byteLength}`,
             fallbackDownloadMgr: downloadManager
           });
-        } catch {
-          throw new DocxError(DOCX_ERROR_CODES.DOCX_CONVERSION_FAILED, 'Không thể khởi tạo tải xuống tệp PDF.');
+        } catch (dlErr) {
+          throw new DocxError(
+            DOCX_ERROR_CODES.DOCX_CONVERSION_FAILED,
+            dlErr?.message || 'Không thể khởi tạo tải xuống tệp PDF.'
+          );
         }
       }
 

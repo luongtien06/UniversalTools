@@ -12,6 +12,7 @@
 import { t } from '../../i18n/index.js';
 import { CameraStreamController, validateCapturedFrame } from './cameraStreamController.js';
 import { CameraSessionService, CAMERA_OCR_STATUS } from './cameraSessionService.js';
+import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -64,7 +65,9 @@ export function createCameraPanelController(options = {}) {
     warningMsg: '',
     showRawOcr: false,
     copied: false,
-    retakePending: false
+    retakePending: false,
+    lastExportFormat: null,
+    exportCanRetry: false
   };
 
   let rootEl = null;
@@ -198,6 +201,7 @@ export function createCameraPanelController(options = {}) {
             <div class="ocr-actions" style="margin-top: 0.5rem;">
               <button type="button" class="ocr-btn ocr-btn-primary" id="cam-export-word" disabled>${t('modules.ocr.camera.exportWordBtn')}</button>
               <button type="button" class="ocr-btn" id="cam-export-pdf" disabled>${t('modules.ocr.camera.exportPdfBtn')}</button>
+              <button type="button" class="ocr-btn" id="cam-btn-retry-export" hidden>${t('export.retryBtn')}</button>
             </div>
           </div>
         </div>
@@ -418,10 +422,15 @@ export function createCameraPanelController(options = {}) {
     const exportHint = q('#cam-export-hint');
     const btnExWord = q('#cam-export-word');
     const btnExPdf = q('#cam-export-pdf');
+    const btnRetryExport = q('#cam-btn-retry-export');
     const canExport = exportReadiness.ready && !isBusy;
 
     if (btnExWord) btnExWord.disabled = !canExport;
     if (btnExPdf) btnExPdf.disabled = !canExport;
+    if (btnRetryExport) {
+      btnRetryExport.hidden = !(exportReadiness.ready && uiState.lastExportFormat && uiState.exportCanRetry);
+      btnRetryExport.disabled = isBusy;
+    }
     if (exportHint) {
       exportHint.textContent = exportReadiness.ready
         ? t('modules.ocr.camera.exportReadyHint')
@@ -525,7 +534,7 @@ export function createCameraPanelController(options = {}) {
     }
   }
 
-  async function handleExport(format) {
+  async function handleExport(format, { isRetry = false } = {}) {
     if (uiState.busyOcr || uiState.busyExport) return;
     const readiness = session.getExportReadiness();
     if (!readiness.ready) {
@@ -534,29 +543,89 @@ export function createCameraPanelController(options = {}) {
       return;
     }
 
+    const targetFormat = format || uiState.lastExportFormat || 'word';
+    uiState.lastExportFormat = targetFormat;
     uiState.busyExport = true;
     uiState.errorMsg = '';
-    uiState.statusMsg = t(`modules.ocr.camera.exporting_${format}`);
+    uiState.statusMsg = isRetry ? t('export.retrying') : t(`modules.ocr.camera.exporting_${targetFormat}`);
     syncDom();
 
-    try {
-      let res;
-      if (format === 'word') {
-        res = await session.exportToWord({
+    const artifactKey = targetFormat === 'word' ? 'f4_camera_word' : 'f4_camera_pdf';
+    const rev = typeof session.getRevision === 'function' ? session.getRevision() : 0;
+    const fingerprint = targetFormat === 'word'
+      ? `rev_${rev}_${uiState.language}_word`
+      : `rev_${rev}_${uiState.language}_pdf_txt`;
+
+    const runConversionWithoutAutoDownload = async () => {
+      if (targetFormat === 'word') {
+        const built = await session.exportToWord({
           language: uiState.language,
+          autoDownload: false,
           onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
         });
-      } else {
-        res = await session.exportToPdf({
-          language: uiState.language,
-          embedOriginalImage: false,
-          onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
-        });
+        return { blob: built.docxBlob, filename: built.filename, format: 'docx', sourceFingerprint: fingerprint };
       }
-      uiState.statusMsg = res?.exportDelivery?.message
-        ? `${res.filename} — ${res.exportDelivery.message}`
-        : t('modules.ocr.camera.exportSuccessStatus', { filename: res.filename });
+      const built = await session.exportToPdf({
+        language: uiState.language,
+        embedOriginalImage: false,
+        autoDownload: false,
+        onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
+      });
+      return { blob: built.pdfBlob, bytes: built.pdfBytes, filename: built.filename, format: 'pdf', sourceFingerprint: fingerprint };
+    };
+
+    mobileExportManager.registerRetryProducer(artifactKey, runConversionWithoutAutoDownload, fingerprint);
+
+    try {
+      const reusable = mobileExportManager.getReusableArtifact(artifactKey, fingerprint);
+      let delivery = null;
+      let filename = reusable?.filename || '';
+
+      if (isRetry) {
+        delivery = await mobileExportManager.retryExport({
+          artifactKey,
+          sourceFingerprint: fingerprint,
+          retryProducer: runConversionWithoutAutoDownload,
+          fallbackDownloadMgr: session.downloadMgr,
+          throwOnError: true,
+          onStatusChange: (_, m) => { if (m) { uiState.statusMsg = m; syncDom(); } }
+        });
+        filename = delivery?.filename || delivery?.record?.filename || filename;
+      } else if (reusable) {
+        delivery = await mobileExportManager.deliverOrReuseArtifact({
+          artifactKey,
+          sourceFingerprint: fingerprint,
+          record: reusable,
+          retryProducer: runConversionWithoutAutoDownload,
+          fallbackDownloadMgr: session.downloadMgr,
+          onStatusChange: (_, m) => { if (m) { uiState.statusMsg = m; syncDom(); } }
+        });
+        filename = delivery?.filename || reusable.filename;
+      } else {
+        const res = targetFormat === 'word'
+          ? await session.exportToWord({
+              language: uiState.language,
+              onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
+            })
+          : await session.exportToPdf({
+              language: uiState.language,
+              embedOriginalImage: false,
+              onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
+            });
+        delivery = res?.exportDelivery || null;
+        filename = res?.filename || filename;
+      }
+
+      uiState.exportCanRetry = !delivery?.saveConfirmed;
+      if (delivery?.status === 'EXPORT_FAILED') {
+        uiState.errorMsg = delivery.message || t('export.failed');
+      } else {
+        uiState.statusMsg = delivery?.message
+          ? `${filename} — ${delivery.message}`
+          : t('modules.ocr.camera.exportSuccessStatus', { filename });
+      }
     } catch (err) {
+      uiState.exportCanRetry = true;
       uiState.errorMsg = err?.message || String(err);
     } finally {
       uiState.busyExport = false;
@@ -818,6 +887,7 @@ export function createCameraPanelController(options = {}) {
 
     q('#cam-export-word')?.addEventListener('click', () => handleExport('word'), { signal });
     q('#cam-export-pdf')?.addEventListener('click', () => handleExport('pdf'), { signal });
+    q('#cam-btn-retry-export')?.addEventListener('click', () => handleExport(uiState.lastExportFormat || 'word', { isRetry: true }), { signal });
 
     syncDom();
     return () => unmount();

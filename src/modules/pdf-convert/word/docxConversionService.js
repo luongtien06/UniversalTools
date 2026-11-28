@@ -9,7 +9,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
-import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
+import { mobileExportManager, buildExportFilename } from '../../../shared/export/mobileExportManager.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { parsePageRange } from '../shared/pageRangeParser.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
@@ -262,13 +262,8 @@ class DocxConversionService {
 
       ctx.reportProgress(92, 'Đang hoàn tất đóng gói tệp DOCX...');
 
-      // 9. Sanitized filename
-      const baseName = sourceFileName
-        .replace(/\.pdf$/i, '')
-        .replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9]/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'document';
-      const outputFileName = `${baseName}_converted.docx`;
+      // 9. Consolidated NFC-safe filename & mobile-safe delivery
+      const outputFileName = buildExportFilename(sourceFileName, 'converted', 'docx', 'document');
 
       let exportDelivery = null;
       if (autoDownload) {
@@ -276,6 +271,8 @@ class DocxConversionService {
           blob: docxBlob,
           filename: outputFileName,
           format: 'docx',
+          artifactKey: 'f1_pdf_to_word',
+          sourceFingerprint: `${sourceFileName}:${arrayBufferSource.byteLength}:${pageRange}`,
           fallbackDownloadMgr: downloadManager
         });
       }

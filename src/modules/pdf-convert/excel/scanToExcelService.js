@@ -11,7 +11,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
-import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
+import { mobileExportManager, buildExportFilename } from '../../../shared/export/mobileExportManager.js';
 import { ExecutionContext } from '../../../shared/lifecycle/executionContext.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { renderPageToImageBlob } from '../shared/imageRenderPipeline.js';
@@ -277,19 +277,17 @@ class ScanToExcelService {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       });
 
-      const cleanBase = sourceFileName
-        .replace(/\.[^/.]+$/, '')
-        .replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9]/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'scanned_table';
-      const outputFileName = `${cleanBase}_excel.xlsx`;
+      const outputFileName = buildExportFilename(sourceFileName, 'excel', 'xlsx', 'scanned_table');
 
       let exportDelivery = null;
       if (autoDownload) {
         exportDelivery = await mobileExportManager.exportDocument({
           blob: xlsxBlob,
+          bytes: xlsxBytes,
           filename: outputFileName,
           format: 'xlsx',
+          artifactKey: 'f3_scan_to_excel',
+          sourceFingerprint: `${sourceFileName}:${pageInputs.length}:${pageRange}`,
           fallbackDownloadMgr: downloadManager
         });
       }

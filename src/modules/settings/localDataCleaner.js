@@ -16,6 +16,7 @@
 import { taskManager } from '../../core/TaskManager.js';
 import { fileManager } from '../../core/FileManager.js';
 import { downloadManager } from '../../core/DownloadManager.js';
+import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 import { storageManager } from '../../core/StorageManager.js';
 import { resourceManager } from '../../core/ResourceManager.js';
 import { settingsManager } from '../../core/SettingsManager.js';
@@ -27,6 +28,7 @@ export async function clearAllLocalApplicationData(deps = {}) {
   const taskMgr = deps.taskManager || taskManager;
   const fileMgr = deps.fileManager || fileManager;
   const dlMgr = deps.downloadManager || downloadManager;
+  const exportMgr = deps.mobileExportManager || mobileExportManager;
   const storageMgr = deps.storageManager || storageManager;
   const resMgr = deps.resourceManager || resourceManager;
   const settingsMgr = deps.settingsManager || settingsManager;
@@ -64,6 +66,8 @@ export async function clearAllLocalApplicationData(deps = {}) {
     summary.clearedSessionFiles = currentFiles.length;
     fileMgr.clearAllFiles?.();
     dlMgr.revokeAll?.();
+    exportMgr.dismissExportSheet?.();
+    exportMgr.revokeAll?.();
   } catch (err) {
     summary.errors.push(`Session cleanup warning: ${err?.message || err}`);
   }

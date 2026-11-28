@@ -7,7 +7,7 @@
 
 import { taskManager } from '../../../core/TaskManager.js';
 import { downloadManager } from '../../../core/DownloadManager.js';
-import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
+import { mobileExportManager, buildExportFilename } from '../../../shared/export/mobileExportManager.js';
 import { errorHandler } from '../../../core/ErrorHandler.js';
 import { loadPdfDocument } from '../../pdf/pdfEngine.js';
 import { parsePageRange } from '../shared/pageRangeParser.js';
@@ -225,18 +225,17 @@ class ExcelConversionService {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       });
 
-      const cleanBaseName = baseName
-        .replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9]/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'document';
-      const outputFileName = `${cleanBaseName}_converted.xlsx`;
+      const outputFileName = buildExportFilename(baseName, 'converted', 'xlsx', 'document');
 
       let exportDelivery = null;
       if (autoDownload) {
         exportDelivery = await mobileExportManager.exportDocument({
           blob: xlsxBlob,
+          bytes: xlsxBuffer,
           filename: outputFileName,
           format: 'xlsx',
+          artifactKey: 'f3_pdf_to_excel',
+          sourceFingerprint: `${sourceFileName}:${buffer.byteLength}:${pageRange}`,
           fallbackDownloadMgr: downloadManager
         });
       }

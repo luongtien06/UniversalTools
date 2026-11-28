@@ -55,7 +55,9 @@ export function createPdfPanelController(options = {}) {
     result: null,
     errorMsg: '',
     warningMsg: '',
-    copied: false
+    copied: false,
+    lastExportKind: null,
+    canRetryExport: false
   };
 
   let activeMountToken = 0;
@@ -190,6 +192,9 @@ export function createPdfPanelController(options = {}) {
             <button type="button" id="ocr-pdf-export-btn" class="ocr-btn">
               ${t('modules.ocr.common.exportTxtBtn')}
             </button>
+            <button type="button" id="ocr-pdf-export-retry-btn" class="ocr-btn" hidden>
+              ${t('export.retryBtn')}
+            </button>
           </div>
         </div>
       </section>
@@ -226,6 +231,7 @@ export function createPdfPanelController(options = {}) {
     const exportBtn = q('#ocr-pdf-export-btn');
     const exportDocxBtn = q('#ocr-pdf-export-docx-btn');
     const exportPdfBtn = q('#ocr-pdf-export-pdf-btn');
+    const exportRetryBtn = q('#ocr-pdf-export-retry-btn');
 
     const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
     const hasPdf = Boolean(uiState.pdfMeta);
@@ -339,6 +345,11 @@ export function createPdfPanelController(options = {}) {
 
     if (exportPdfBtn) {
       exportPdfBtn.disabled = !canExport;
+    }
+
+    if (exportRetryBtn) {
+      exportRetryBtn.hidden = !(canExport && uiState.lastExportKind && uiState.canRetryExport);
+      exportRetryBtn.disabled = !canExport || isBusy;
     }
 
     if (copyBtn) {
@@ -463,6 +474,7 @@ export function createPdfPanelController(options = {}) {
     const exportBtn = q('#ocr-pdf-export-btn');
     const exportDocxBtn = q('#ocr-pdf-export-docx-btn');
     const exportPdfBtn = q('#ocr-pdf-export-pdf-btn');
+    const exportRetryBtn = q('#ocr-pdf-export-retry-btn');
 
     const openFilePicker = () => {
       const isBusy = uiState.workflowState === 'validating' || uiState.workflowState === 'processing' || uiState.workflowState === 'cancelling';
@@ -573,62 +585,47 @@ export function createPdfPanelController(options = {}) {
       }
     }, { signal });
 
-    exportBtn?.addEventListener('click', async () => {
-      if (!uiState.result || exportBtn.disabled) return;
-      exportBtn.disabled = true;
+    const runPdfResultExport = async (kind) => {
+      if (!uiState.result) return;
+      const activeBtn = kind === 'docx' ? exportDocxBtn : (kind === 'pdf' ? exportPdfBtn : exportBtn);
+      if (activeBtn?.disabled) return;
+      if (activeBtn) activeBtn.disabled = true;
+      if (exportRetryBtn) exportRetryBtn.disabled = true;
+      uiState.lastExportKind = kind;
       uiState.errorMsg = '';
       uiState.progressMsg = t('export.preparing');
       syncDom(mountToken);
       const svc = await ensureService();
       try {
-        svc.exportResultAsTxt(uiState.result);
-        uiState.progressMsg = t('export.downloading');
+        if (kind === 'docx') {
+          const res = await svc.exportResultAsDocx(uiState.result);
+          uiState.canRetryExport = !res?.exportDelivery?.saveConfirmed;
+          uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
+        } else if (kind === 'pdf') {
+          const res = await svc.exportResultAsPdf(uiState.result, { mode: 'text' });
+          uiState.canRetryExport = !res?.exportDelivery?.saveConfirmed;
+          uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
+        } else {
+          const res = svc.exportResultAsTxt(uiState.result);
+          const delivery = res?.exportDeliveryPromise ? await res.exportDeliveryPromise : res?.exportDelivery;
+          uiState.canRetryExport = !delivery?.saveConfirmed;
+          uiState.progressMsg = delivery?.message || t('modules.ocr.common.exportSuccess');
+        }
         syncDom(mountToken);
       } catch (err) {
+        uiState.canRetryExport = true;
         uiState.errorMsg = err?.message || String(err);
         syncDom(mountToken);
       } finally {
-        exportBtn.disabled = false;
+        if (activeBtn) activeBtn.disabled = false;
+        if (exportRetryBtn) exportRetryBtn.disabled = false;
       }
-    }, { signal });
+    };
 
-    exportDocxBtn?.addEventListener('click', async () => {
-      if (!uiState.result || exportDocxBtn.disabled) return;
-      exportDocxBtn.disabled = true;
-      uiState.errorMsg = '';
-      uiState.progressMsg = t('export.preparing');
-      syncDom(mountToken);
-      const svc = await ensureService();
-      try {
-        const res = await svc.exportResultAsDocx(uiState.result);
-        uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
-        syncDom(mountToken);
-      } catch (err) {
-        uiState.errorMsg = err?.message || String(err);
-        syncDom(mountToken);
-      } finally {
-        exportDocxBtn.disabled = false;
-      }
-    }, { signal });
-
-    exportPdfBtn?.addEventListener('click', async () => {
-      if (!uiState.result || exportPdfBtn.disabled) return;
-      exportPdfBtn.disabled = true;
-      uiState.errorMsg = '';
-      uiState.progressMsg = t('export.preparing');
-      syncDom(mountToken);
-      const svc = await ensureService();
-      try {
-        const res = await svc.exportResultAsPdf(uiState.result, { mode: 'text' });
-        uiState.progressMsg = res?.exportDelivery?.message || t('export.ready');
-        syncDom(mountToken);
-      } catch (err) {
-        uiState.errorMsg = err?.message || String(err);
-        syncDom(mountToken);
-      } finally {
-        exportPdfBtn.disabled = false;
-      }
-    }, { signal });
+    exportBtn?.addEventListener('click', () => runPdfResultExport('txt'), { signal });
+    exportDocxBtn?.addEventListener('click', () => runPdfResultExport('docx'), { signal });
+    exportPdfBtn?.addEventListener('click', () => runPdfResultExport('pdf'), { signal });
+    exportRetryBtn?.addEventListener('click', () => runPdfResultExport(uiState.lastExportKind || 'docx'), { signal });
 
     activeCleanup = () => {
       ac.abort();

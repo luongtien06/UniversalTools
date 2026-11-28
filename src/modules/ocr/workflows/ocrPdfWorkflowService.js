@@ -1108,6 +1108,7 @@ export class OcrPdfWorkflowService {
           blob: docxBlob,
           filename,
           format: 'docx',
+          artifactKey: 'ocr_pdf_docx',
           fallbackDownloadMgr: this.downloadMgr
         });
       }

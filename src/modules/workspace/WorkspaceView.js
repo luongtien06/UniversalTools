@@ -375,6 +375,8 @@ export function bindWorkspaceEvents() {
   // Clear temporary memory
   document.getElementById('btn-clear-temp')?.addEventListener('click', () => {
     fileManager.clearAllFiles();
+    mobileExportManager.dismissExportSheet();
+    mobileExportManager.revokeAll();
     showToast(t('workspace.toastTempCleared'), 'info');
     window.dispatchEvent(new CustomEvent('app:render'));
   }, { signal });
@@ -420,11 +422,22 @@ export function bindWorkspaceEvents() {
       if (task?.outputFile?.blob) {
         btn.disabled = true;
         try {
-          const delivery = await mobileExportManager.exportDocument({
-            blob: task.outputFile.blob,
-            filename: task.outputFile.name || `output_${id}`,
-            fallbackDownloadMgr: downloadManager
-          });
+          const artifactKey = `workspace_task_${id}`;
+          const reusable = mobileExportManager.getReusableArtifact(artifactKey, id);
+          const delivery = reusable
+            ? await mobileExportManager.deliverOrReuseArtifact({
+                artifactKey,
+                sourceFingerprint: id,
+                record: reusable,
+                fallbackDownloadMgr: downloadManager
+              })
+            : await mobileExportManager.exportDocument({
+                blob: task.outputFile.blob,
+                filename: task.outputFile.name || `output_${id}`,
+                artifactKey,
+                sourceFingerprint: id,
+                fallbackDownloadMgr: downloadManager
+              });
           if (delivery?.message) {
             showToast(delivery.message, delivery.status === 'EXPORT_FAILED' ? 'error' : 'info');
           }

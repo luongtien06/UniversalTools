@@ -93,17 +93,21 @@ export function exportOcrTextAsTxt(text, sourceFileName = 'ocr-output.png', deps
   const hasBrowserDom = typeof document !== 'undefined' && Boolean(document?.body);
   let downloaded = false;
   let exportDelivery = null;
+  let exportDeliveryPromise = null;
 
   if (hasBrowserDom && !deps.downloadManager) {
-    mobileExportManager.exportDocument({
+    exportDeliveryPromise = mobileExportManager.exportDocument({
       blob,
       filename,
       format: 'txt',
+      artifactKey: 'ocr_image_txt',
       fallbackDownloadMgr: dm
     }).then((res) => {
       exportDelivery = res;
-    }).catch(() => {});
-    downloaded = true;
+      return res;
+    });
+    // Browser download or Share Sheet handoff is pending — never claim saveConfirmed synchronously
+    downloaded = mobileExportManager.getStatus() !== 'EXPORT_FAILED';
   } else {
     downloaded = dm.downloadBlob(blob, filename);
     if (!downloaded) {
@@ -116,7 +120,8 @@ export function exportOcrTextAsTxt(text, sourceFileName = 'ocr-output.png', deps
     sizeBytes: blob.size,
     blob,
     downloaded,
-    exportDelivery
+    exportDelivery,
+    exportDeliveryPromise
   };
 }
 
@@ -230,18 +235,21 @@ export function exportPdfOcrResultAsTxt(pdfResult, deps = {}) {
   const hasBrowserDom = typeof document !== 'undefined' && Boolean(document?.body);
   let downloaded = false;
   let exportDelivery = null;
+  let exportDeliveryPromise = null;
 
   if (hasBrowserDom && !deps.downloadManager) {
-    mobileExportManager.exportDocument({
+    exportDeliveryPromise = mobileExportManager.exportDocument({
       blob,
       filename,
       format: 'txt',
       locale: deps.locale,
+      artifactKey: 'ocr_pdf_txt',
       fallbackDownloadMgr: dm
     }).then((res) => {
       exportDelivery = res;
-    }).catch(() => {});
-    downloaded = true;
+      return res;
+    });
+    downloaded = mobileExportManager.getStatus() !== 'EXPORT_FAILED';
   } else {
     downloaded = dm.downloadBlob(blob, filename);
     if (!downloaded) {
@@ -258,6 +266,7 @@ export function exportPdfOcrResultAsTxt(pdfResult, deps = {}) {
     blob,
     downloaded,
     exportDelivery,
+    exportDeliveryPromise,
     isPartial: Boolean(pdfResult.partial || pdfResult.cancelled || failedCount > 0)
   };
 }

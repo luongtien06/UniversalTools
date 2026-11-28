@@ -6,6 +6,7 @@
  */
 
 import { t } from '../../../i18n/index.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -48,6 +49,7 @@ export function createDocxPreviewPanelController(options = {}) {
   let serviceInstance = null;
   let renderSeq = 0;
   let activeMountAbort = null;
+  let lastPdfExport = null; // { fileRef, result }
   let state = {
     status: 'ready',
     progress: 0,
@@ -57,6 +59,7 @@ export function createDocxPreviewPanelController(options = {}) {
     mountingPreview: false,
     previewOpen: true,
     isExportingPdf: false,
+    canRetryPdfExport: false,
     exportNotice: '',
     warnings: [],
     error: null
@@ -161,6 +164,7 @@ export function createDocxPreviewPanelController(options = {}) {
 
           <div class="doc-actions">
             <button type="button" class="doc-btn doc-btn-primary" id="docx-prev-export-pdf-btn" disabled>${t('modules.document.docxPreviewPdf.exportPdfBtn')}</button>
+            <button type="button" class="doc-btn" id="docx-prev-retry-export-btn" hidden>${t('export.retryBtn')}</button>
             <button type="button" class="doc-btn" id="docx-prev-render-btn" disabled>${t('modules.document.docxPreviewPdf.renderBtn')}</button>
             <button type="button" class="doc-btn" id="docx-prev-print-btn" hidden>${t('modules.document.docxPreviewPdf.printBtn')}</button>
             <button type="button" class="doc-btn" id="docx-prev-cancel-btn" hidden>${t('actions.cancel')}</button>
@@ -217,6 +221,7 @@ export function createDocxPreviewPanelController(options = {}) {
     const progFill = rootEl.querySelector('#docx-prev-progress-fill');
     const progText = rootEl.querySelector('#docx-prev-progress-text');
     const exportPdfBtn = rootEl.querySelector('#docx-prev-export-pdf-btn');
+    const retryExportBtn = rootEl.querySelector('#docx-prev-retry-export-btn');
     const renderBtn = rootEl.querySelector('#docx-prev-render-btn');
     const cancelBtn = rootEl.querySelector('#docx-prev-cancel-btn');
     const printBtn = rootEl.querySelector('#docx-prev-print-btn');
@@ -264,6 +269,10 @@ export function createDocxPreviewPanelController(options = {}) {
     }
 
     if (exportPdfBtn) exportPdfBtn.disabled = !state.selectedFile || isBusy;
+    if (retryExportBtn) {
+      retryExportBtn.hidden = !(state.selectedFile && state.canRetryPdfExport);
+      retryExportBtn.disabled = isBusy;
+    }
     if (renderBtn) renderBtn.disabled = !state.selectedFile || isBusy;
     if (cancelBtn) cancelBtn.hidden = !isPreviewBusy;
     if (printBtn) printBtn.hidden = !state.preview || isBusy;
@@ -348,6 +357,8 @@ export function createDocxPreviewPanelController(options = {}) {
     renderSeq += 1;
     cancelPendingMount();
     serviceInstance?.cancel?.();
+    lastPdfExport = null;
+    mobileExportManager.invalidateArtifact('f2_docx_to_pdf');
     state = {
       status: 'ready',
       progress: 0,
@@ -357,6 +368,7 @@ export function createDocxPreviewPanelController(options = {}) {
       mountingPreview: false,
       previewOpen: true,
       isExportingPdf: false,
+      canRetryPdfExport: false,
       exportNotice: '',
       warnings: [],
       error: null
@@ -491,6 +503,8 @@ export function createDocxPreviewPanelController(options = {}) {
     renderSeq += 1;
     cancelPendingMount();
     serviceInstance?.clear?.();
+    lastPdfExport = null;
+    mobileExportManager.invalidateArtifact('f2_docx_to_pdf');
     const input = rootEl?.querySelector?.('#docx-prev-file-input');
     if (input) input.value = '';
     state = {
@@ -502,6 +516,7 @@ export function createDocxPreviewPanelController(options = {}) {
       mountingPreview: false,
       previewOpen: true,
       isExportingPdf: false,
+      canRetryPdfExport: false,
       exportNotice: '',
       warnings: [],
       error: null
@@ -514,15 +529,100 @@ export function createDocxPreviewPanelController(options = {}) {
     syncUi();
   }
 
-  async function handleExportDeterministicPdf() {
+  async function handleExportDeterministicPdf({ isRetry = false } = {}) {
     if (!state.selectedFile || state.isExportingPdf) return;
     const prevPreview = state.preview;
+    const currentFile = state.selectedFile;
+    const sourceName = currentFile.name || 'document.docx';
+    const fingerprint = `${sourceName}:${currentFile.size || 0}`;
+
+    const hasReusableBlob = Boolean(
+      lastPdfExport &&
+      lastPdfExport.fileRef === currentFile &&
+      lastPdfExport.result?.pdfBlob &&
+      typeof lastPdfExport.result.pdfBlob.size === 'number' &&
+      lastPdfExport.result.pdfBlob.size > 0
+    );
+
+    const retryProducer = async () => {
+      const pdfSvc = await loadPdfExportService();
+      const freshRes = await pdfSvc.convertDocxToPdf({
+        source: currentFile,
+        sourceFileName: sourceName,
+        autoDownload: false,
+        onProgress: (pct, msg) => {
+          state = { ...state, status: 'processing', progress: pct, statusMessage: msg };
+          syncUi();
+        }
+      });
+      lastPdfExport = { fileRef: currentFile, result: freshRes };
+      return {
+        blob: freshRes.pdfBlob,
+        bytes: freshRes.pdfBytes,
+        filename: freshRes.filename,
+        format: 'pdf',
+        sourceFingerprint: fingerprint
+      };
+    };
+
+    mobileExportManager.registerRetryProducer('f2_docx_to_pdf', retryProducer, fingerprint);
+
+    // Fast path: reuse valid existing PDF artifact synchronously with fresh user gesture!
+    if (hasReusableBlob) {
+      state = {
+        ...state,
+        isExportingPdf: true,
+        error: null
+      };
+      syncUi();
+      try {
+        const cachedRes = lastPdfExport.result;
+        const delivery = isRetry
+          ? await mobileExportManager.retryExport({
+              artifactKey: 'f2_docx_to_pdf',
+              sourceFingerprint: fingerprint,
+              retryProducer,
+              throwOnError: true
+            })
+          : await mobileExportManager.deliverOrReuseArtifact({
+              artifactKey: 'f2_docx_to_pdf',
+              sourceFingerprint: fingerprint,
+              retryProducer
+            });
+        const deliveryNote = delivery?.message ? ` — ${delivery.message}` : '';
+        state = {
+          ...state,
+          isExportingPdf: false,
+          canRetryPdfExport: !delivery?.saveConfirmed,
+          status: prevPreview ? 'preview_ready' : 'ready',
+          progress: 100,
+          statusMessage: '',
+          exportNotice: `${cachedRes.filename} (${cachedRes.pageCount} trang, ${formatBytes(cachedRes.size)})${deliveryNote}`,
+          preview: prevPreview,
+          error: delivery?.status === 'EXPORT_FAILED' ? (delivery.message || t('export.failed')) : null
+        };
+      } catch (err) {
+        state = {
+          ...state,
+          isExportingPdf: false,
+          canRetryPdfExport: true,
+          status: mapErrorToState(err?.code),
+          progress: 0,
+          statusMessage: '',
+          preview: prevPreview,
+          error: err?.message || String(err)
+        };
+      }
+      syncUi();
+      return;
+    }
+
     state = {
       ...state,
       isExportingPdf: true,
       status: 'processing',
       progress: 10,
-      statusMessage: 'Đang chuyển đổi DOCX sang PDF chuẩn (Track A)...',
+      statusMessage: isRetry ? t('export.retrying') : 'Đang chuyển đổi DOCX sang PDF chuẩn (Track A)...',
       exportNotice: '',
       warnings: [],
       error: null
@@ -532,14 +632,17 @@ export function createDocxPreviewPanelController(options = {}) {
     try {
       const pdfSvc = await loadPdfExportService();
       const res = await pdfSvc.convertDocxToPdf({
-        source: state.selectedFile,
-        sourceFileName: state.selectedFile.name || 'document.docx',
+        source: currentFile,
+        sourceFileName: sourceName,
         autoDownload: true,
         onProgress: (pct, msg) => {
           state = { ...state, status: 'processing', progress: pct, statusMessage: msg };
           syncUi();
         }
       });
+      if (res?.pdfBlob && typeof res.pdfBlob.size === 'number' && res.pdfBlob.size > 0) {
+        lastPdfExport = { fileRef: currentFile, result: res };
+      }
       const warnings = [];
       if (res.fontSubstitutions?.length > 0) {
         warnings.push(`Phông chữ thay thế cục bộ (SIL OFL Tiếng Việt): ${res.fontSubstitutions.map((f) => `${f.from} → ${f.to}`).join(', ')}`);
@@ -551,6 +654,7 @@ export function createDocxPreviewPanelController(options = {}) {
       state = {
         ...state,
         isExportingPdf: false,
+        canRetryPdfExport: !res.exportDelivery?.saveConfirmed,
         status: prevPreview ? 'preview_ready' : 'ready',
         progress: 100,
         statusMessage: '',
@@ -563,6 +667,7 @@ export function createDocxPreviewPanelController(options = {}) {
       state = {
         ...state,
         isExportingPdf: false,
+        canRetryPdfExport: true,
         status: mapErrorToState(err?.code),
         progress: 0,
         statusMessage: '',
@@ -592,6 +697,7 @@ export function createDocxPreviewPanelController(options = {}) {
     const fileInput = rootEl.querySelector('#docx-prev-file-input');
     const selectBtn = rootEl.querySelector('#docx-prev-select-btn');
     const exportPdfBtn = rootEl.querySelector('#docx-prev-export-pdf-btn');
+    const retryExportBtn = rootEl.querySelector('#docx-prev-retry-export-btn');
     const renderBtn = rootEl.querySelector('#docx-prev-render-btn');
     const cancelBtn = rootEl.querySelector('#docx-prev-cancel-btn');
     const printBtn = rootEl.querySelector('#docx-prev-print-btn');
@@ -622,7 +728,8 @@ export function createDocxPreviewPanelController(options = {}) {
       try { e.target.value = ''; } catch {}
       if (f) handleSelectFile(f);
     });
-    on(exportPdfBtn, 'click', () => handleExportDeterministicPdf());
+    on(exportPdfBtn, 'click', () => handleExportDeterministicPdf({ isRetry: false }));
+    on(retryExportBtn, 'click', () => handleExportDeterministicPdf({ isRetry: true }));
     on(renderBtn, 'click', () => handleRender());
     on(cancelBtn, 'click', () => handleCancel());
     on(printBtn, 'click', () => handlePrint());
@@ -638,6 +745,8 @@ export function createDocxPreviewPanelController(options = {}) {
     cancelPendingMount();
     clearListeners();
     serviceInstance?.clear?.();
+    lastPdfExport = null;
+    mobileExportManager.invalidateArtifact('f2_docx_to_pdf');
     rootEl = null;
   }
 
