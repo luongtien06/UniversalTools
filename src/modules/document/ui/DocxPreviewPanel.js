@@ -547,13 +547,14 @@ export function createDocxPreviewPanelController(options = {}) {
       if (res.unsupportedFeatures?.length > 0) {
         warnings.push(`Thành phần OOXML chưa hỗ trợ ở Track A: ${res.unsupportedFeatures.join(', ')}`);
       }
+      const deliveryNote = res.exportDelivery?.message ? ` — ${res.exportDelivery.message}` : '';
       state = {
         ...state,
         isExportingPdf: false,
         status: prevPreview ? 'preview_ready' : 'ready',
         progress: 100,
         statusMessage: '',
-        exportNotice: `Đã xuất ${res.filename} (${res.pageCount} trang, ${formatBytes(res.size)})`,
+        exportNotice: `${res.filename} (${res.pageCount} trang, ${formatBytes(res.size)})${deliveryNote}`,
         preview: prevPreview,
         warnings,
         error: null

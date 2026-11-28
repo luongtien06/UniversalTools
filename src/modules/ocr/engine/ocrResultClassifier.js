@@ -25,6 +25,9 @@ const LETTER_RE = /\p{L}/u;
 const VALID_SINGLE_CHAR_RE = /^[0-9aAiIoOàáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]$/u;
 const BORDER_SEAM_RE = /[—–_\-=|]{2,}/;
 const REPEATED_BORDER_T_RE = /(?:^|\s)TT(?:\s+TT){3,}/;
+const PURE_NOISE_PUNCT_RE = /^[()<>[\]|/\\\-–—.,:;!?~^_*=`'"]+$/;
+const UNMATCHED_EDGE_BRACKET_RE = /^[|[\]<>()]$/;
+const BRACKET_PAIRS = Object.freeze({ '(': ')', ')': '(', '[': ']', ']': '[', '<': '>', '>': '<' });
 
 /**
  * Flattens word objects from normalized OCR blocks.
@@ -146,6 +149,24 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
           continue;
         }
 
+        // Rule 4 (WP-UNIFIED-RM-01): Standalone low-confidence pure punctuation/bracket noise line
+        // (e.g., dashed border fragment or icon misread as "-", "|", "(", ")", "<", ">", ".", "/")
+        const compactLine = lineText.replace(/\s+/g, '');
+        if (
+          compactLine.length >= 1 &&
+          compactLine.length <= 3 &&
+          PURE_NOISE_PUNCT_RE.test(compactLine) &&
+          lineMeanConf < 58
+        ) {
+          removedArtifacts.push({
+            text: lineText,
+            confidence: Number(lineMeanConf.toFixed(1)),
+            bbox: l?.bbox || null,
+            reason: 'standalone_noise_punct_line'
+          });
+          continue;
+        }
+
         // Compute median normal word height on this line (excluding extreme outliers)
         const wordHeights = rawWords
           .map((w) => {
@@ -156,7 +177,8 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
         const medH = medianNum(wordHeights);
 
         const keptWords = [];
-        for (const w of rawWords) {
+        for (let wi = 0; wi < rawWords.length; wi++) {
+          const w = rawWords[wi];
           const tok = String(w.text).trim();
           const conf = Number.isFinite(Number(w.confidence)) ? Number(w.confidence) : 0;
           const bb = w?.bbox || null;
@@ -196,6 +218,32 @@ export function filterOcrArtifactsFromBlocks(blocks, rawText = '') {
               reason: 'thin_border_fragment'
             });
             continue;
+          }
+
+          // Rule 5 (WP-UNIFIED-RM-01): Detached low-confidence pure punctuation/bracket artifact at line edge
+          // Never removes legitimate high-confidence punctuation or matched bracket pairs.
+          const isLineEdge = wi === 0 || wi === rawWords.length - 1;
+          if (rawWords.length >= 2 && isLineEdge && PURE_NOISE_PUNCT_RE.test(tok) && conf < 55) {
+            const neighbor = wi === 0 ? rawWords[1] : rawWords[rawWords.length - 2];
+            const nbb = neighbor?.bbox || null;
+            const gapPx = (bb && nbb)
+              ? (wi === 0 ? (nbb.x0 - bb.x1) : (bb.x0 - nbb.x1))
+              : 0;
+            const isGeometricallyDetached = medH >= 8 && gapPx >= medH * 1.5;
+            const partner = BRACKET_PAIRS[tok];
+            const isUnmatchedBracketOrPipe =
+              UNMATCHED_EDGE_BRACKET_RE.test(tok) &&
+              (tok === '|' || (partner && !lineText.includes(partner)));
+
+            if (isGeometricallyDetached || isUnmatchedBracketOrPipe) {
+              removedArtifacts.push({
+                text: tok,
+                confidence: Number(conf.toFixed(1)),
+                bbox: bb,
+                reason: isUnmatchedBracketOrPipe ? 'unmatched_edge_bracket_artifact' : 'detached_low_conf_punct_artifact'
+              });
+              continue;
+            }
           }
 
           keptWords.push(tok);

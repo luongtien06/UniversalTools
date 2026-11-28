@@ -284,8 +284,9 @@ class ScanToExcelService {
         .replace(/^_+|_+$/g, '') || 'scanned_table';
       const outputFileName = `${cleanBase}_excel.xlsx`;
 
+      let exportDelivery = null;
       if (autoDownload) {
-        await mobileExportManager.exportDocument({
+        exportDelivery = await mobileExportManager.exportDocument({
           blob: xlsxBlob,
           filename: outputFileName,
           format: 'xlsx',
@@ -304,7 +305,8 @@ class ScanToExcelService {
         meanOcrConfidence,
         meanStructureConfidence,
         lowConfidenceCells,
-        reviewRequired: lowConfidenceCells.length > 0
+        reviewRequired: lowConfidenceCells.length > 0,
+        exportDelivery
       };
 
       ctx.reportProgress(100, 'Chuyển đổi Scan sang Excel thành công!');

@@ -589,6 +589,7 @@ export class DeterministicPdfService {
         pageCount: pages.length,
         size: pdfBlob.size,
         taskId: ctx.taskId,
+        exportDelivery,
         fontSubstitutions: Array.from(fontSubstitutions.entries()).map(([from, to]) => ({ from, to })),
         unsupportedFeatures: docIR.diagnostics.map((d) => d.code),
         diagnostics: docIR.diagnostics

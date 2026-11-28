@@ -471,7 +471,10 @@
     "iosFilesGuidance": "Trên iPhone/iPad: chạm \"Chia sẻ / Lưu vào Tệp\" rồi chọn \"Lưu vào Tệp\" (Save to Files).",
     "tooLarge": "Tệp quá lớn hoặc thiết bị không đủ bộ nhớ để hoàn tất xuất.",
     "downloadBtn": "Tải xuống tệp",
-    "shareBtn": "Chia sẻ / Lưu vào Tệp"
+    "shareBtn": "Chia sẻ / Lưu vào Tệp",
+    "retryBtn": "Thử xuất lại",
+    "savedConfirmed": "Đã lưu tệp thành công vào thiết bị.",
+    "invalidSignature": "Cấu trúc tệp xuất bị lỗi hoặc không đúng định dạng."
   },
   "actions": {
     "cancel": "Hủy",

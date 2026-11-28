@@ -231,8 +231,9 @@ class ExcelConversionService {
         .replace(/^_+|_+$/g, '') || 'document';
       const outputFileName = `${cleanBaseName}_converted.xlsx`;
 
+      let exportDelivery = null;
       if (autoDownload) {
-        await mobileExportManager.exportDocument({
+        exportDelivery = await mobileExportManager.exportDocument({
           blob: xlsxBlob,
           filename: outputFileName,
           format: 'xlsx',
@@ -255,7 +256,8 @@ class ExcelConversionService {
         taskId: task.id,
         totalRows,
         totalCols,
-        worksheetCount
+        worksheetCount,
+        exportDelivery
       };
 
       taskManager.completeTask(task.id, {

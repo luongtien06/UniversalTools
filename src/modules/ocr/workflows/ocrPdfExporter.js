@@ -173,6 +173,12 @@ export async function buildOcrPdf({ pages = [], title = 'OCR Document' } = {}) {
     throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, 'No OCR pages available for PDF export');
   }
 
+  const anyImageBytes = pages.some((pg) => pg?.imageBytes instanceof Uint8Array && pg.imageBytes.byteLength >= 8);
+  const anyNonEmptyText = pages.some((pg) => String(pg?.text || '').trim().length > 0);
+  if (!anyImageBytes && !anyNonEmptyText) {
+    throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, 'No recognized OCR text available for Text PDF export');
+  }
+
   const [pdfLib, fontkitMod, fontBytes] = await Promise.all([
     import('pdf-lib'),
     import('@pdf-lib/fontkit'),

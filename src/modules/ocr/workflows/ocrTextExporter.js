@@ -5,6 +5,7 @@
  */
 
 import { downloadManager } from '../../../core/DownloadManager.js';
+import { mobileExportManager } from '../../../shared/export/mobileExportManager.js';
 import { sanitizeOcrErrorMessage } from '../engine/ocrErrors.js';
 import { OCR_WORKFLOW_ERROR_CODES, OcrWorkflowError } from './ocrWorkflowErrors.js';
 
@@ -89,16 +90,33 @@ export function exportOcrTextAsTxt(text, sourceFileName = 'ocr-output.png', deps
   const blob = createOcrTextBlob(formatted);
   const filename = dm.generateSafeFileName(sourceFileName || 'ocr-output', 'ocr', 'txt');
 
-  const downloaded = dm.downloadBlob(blob, filename);
-  if (!downloaded) {
-    throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, 'DownloadManager returned false');
+  const hasBrowserDom = typeof document !== 'undefined' && Boolean(document?.body);
+  let downloaded = false;
+  let exportDelivery = null;
+
+  if (hasBrowserDom && !deps.downloadManager) {
+    mobileExportManager.exportDocument({
+      blob,
+      filename,
+      format: 'txt',
+      fallbackDownloadMgr: dm
+    }).then((res) => {
+      exportDelivery = res;
+    }).catch(() => {});
+    downloaded = true;
+  } else {
+    downloaded = dm.downloadBlob(blob, filename);
+    if (!downloaded) {
+      throw new OcrWorkflowError(OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED, 'DownloadManager returned false');
+    }
   }
 
   return {
     filename,
     sizeBytes: blob.size,
     blob,
-    downloaded
+    downloaded,
+    exportDelivery
   };
 }
 
@@ -209,12 +227,29 @@ export function exportPdfOcrResultAsTxt(pdfResult, deps = {}) {
   const blob = createOcrTextBlob(formatted);
   const filename = dm.generateSafeFileName(pdfResult.sourceFileName || 'ocr-pdf', 'ocr', 'txt');
 
-  const downloaded = dm.downloadBlob(blob, filename);
-  if (!downloaded) {
-    throw new OcrWorkflowError(
-      OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED,
-      'DownloadManager returned false'
-    );
+  const hasBrowserDom = typeof document !== 'undefined' && Boolean(document?.body);
+  let downloaded = false;
+  let exportDelivery = null;
+
+  if (hasBrowserDom && !deps.downloadManager) {
+    mobileExportManager.exportDocument({
+      blob,
+      filename,
+      format: 'txt',
+      locale: deps.locale,
+      fallbackDownloadMgr: dm
+    }).then((res) => {
+      exportDelivery = res;
+    }).catch(() => {});
+    downloaded = true;
+  } else {
+    downloaded = dm.downloadBlob(blob, filename);
+    if (!downloaded) {
+      throw new OcrWorkflowError(
+        OCR_WORKFLOW_ERROR_CODES.OCR_IMAGE_EXPORT_FAILED,
+        'DownloadManager returned false'
+      );
+    }
   }
 
   return {
@@ -222,6 +257,7 @@ export function exportPdfOcrResultAsTxt(pdfResult, deps = {}) {
     sizeBytes: blob.size,
     blob,
     downloaded,
+    exportDelivery,
     isPartial: Boolean(pdfResult.partial || pdfResult.cancelled || failedCount > 0)
   };
 }

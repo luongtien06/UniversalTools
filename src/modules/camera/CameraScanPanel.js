@@ -553,7 +553,9 @@ export function createCameraPanelController(options = {}) {
           onProgress: (_, m) => { uiState.statusMsg = m; syncDom(); }
         });
       }
-      uiState.statusMsg = t('modules.ocr.camera.exportSuccessStatus', { filename: res.filename });
+      uiState.statusMsg = res?.exportDelivery?.message
+        ? `${res.filename} — ${res.exportDelivery.message}`
+        : t('modules.ocr.camera.exportSuccessStatus', { filename: res.filename });
     } catch (err) {
       uiState.errorMsg = err?.message || String(err);
     } finally {

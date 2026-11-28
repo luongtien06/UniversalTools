@@ -471,7 +471,10 @@
     "iosFilesGuidance": "On iPhone/iPad: tap \"Share / Save to Files\", then choose \"Save to Files\".",
     "tooLarge": "File is too large or device memory is insufficient to complete export.",
     "downloadBtn": "Download file",
-    "shareBtn": "Share / Save to Files"
+    "shareBtn": "Share / Save to Files",
+    "retryBtn": "Retry export",
+    "savedConfirmed": "File saved to device.",
+    "invalidSignature": "Exported file signature is corrupted or invalid for its format."
   },
   "actions": {
     "cancel": "Cancel",

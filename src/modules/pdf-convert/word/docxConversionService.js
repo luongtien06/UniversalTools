@@ -270,8 +270,9 @@ class DocxConversionService {
         .replace(/^_+|_+$/g, '') || 'document';
       const outputFileName = `${baseName}_converted.docx`;
 
+      let exportDelivery = null;
       if (autoDownload) {
-        await mobileExportManager.exportDocument({
+        exportDelivery = await mobileExportManager.exportDocument({
           blob: docxBlob,
           filename: outputFileName,
           format: 'docx',
@@ -335,7 +336,8 @@ class DocxConversionService {
         totalChars: totalExtractedChars,
         size: docxBlob.size,
         taskId: ctx.taskId,
-        structuralSummary
+        structuralSummary,
+        exportDelivery
       };
     } catch (error) {
       if (ctx.cancelled || error.code === DOCX_ERROR_CODES.TASK_CANCELLED) {

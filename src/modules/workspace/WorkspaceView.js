@@ -13,6 +13,7 @@ import { storageManager } from '../../core/StorageManager.js';
 import { settingsManager } from '../../core/SettingsManager.js';
 import { resourceManager, ENGINE_CATALOG } from '../../core/ResourceManager.js';
 import { downloadManager } from '../../core/DownloadManager.js';
+import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 import { showToast } from '../../components/Toast.js';
 import { clearAllLocalApplicationData } from '../settings/localDataCleaner.js';
 
@@ -410,13 +411,28 @@ export function bindWorkspaceEvents() {
     }, { signal });
   });
 
-  // Download completed task output buttons
+  // Download completed task output buttons (routed through mobileExportManager for Android/iOS compatibility)
   document.querySelectorAll('.btn-download-task').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
       const id = btn.getAttribute('data-id');
       const task = taskManager.getAllTasks().find((item) => item.id === id);
       if (task?.outputFile?.blob) {
-        downloadManager.downloadBlob(task.outputFile.blob, task.outputFile.name || `output_${id}`);
+        btn.disabled = true;
+        try {
+          const delivery = await mobileExportManager.exportDocument({
+            blob: task.outputFile.blob,
+            filename: task.outputFile.name || `output_${id}`,
+            fallbackDownloadMgr: downloadManager
+          });
+          if (delivery?.message) {
+            showToast(delivery.message, delivery.status === 'EXPORT_FAILED' ? 'error' : 'info');
+          }
+        } catch (err) {
+          showToast(err?.message || t('export.failed'), 'error');
+        } finally {
+          btn.disabled = false;
+        }
       }
     }, { signal });
   });

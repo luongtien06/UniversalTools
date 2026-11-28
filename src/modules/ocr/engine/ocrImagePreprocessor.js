@@ -1592,8 +1592,10 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
   if (postTraits.hasTransparency) {
     operations.push('composite_white_bg');
   }
-  if (postTraits.isSmallOrLowRes) {
-    const targetScale = postTraits.recommendedScale || 2;
+  if (postTraits.isSmallOrLowRes || (appliedDeskewDeg !== 0 && postTraits.medianLineHeightPx > 0 && postTraits.medianLineHeightPx < 28)) {
+    const targetScale = postTraits.isSmallOrLowRes
+      ? (postTraits.recommendedScale || 2)
+      : Math.min(1.8, Math.max(1.5, Number((36 / Math.max(18, postTraits.medianLineHeightPx)).toFixed(2))));
     const candidates = Array.from(new Set([targetScale, 2.5, 2, 1.5].filter((s) => s <= targetScale && s >= 1.5)));
     for (const candidateScale of candidates) {
       const candW = Math.round(workW * candidateScale) + QUIET_BORDER_PX * 2;
@@ -1623,13 +1625,33 @@ export function preprocessRgbaForOcr(rgba, width, height, options = {}) {
     mutated = true;
   }
 
-  // Step 6 (Gate D / WP-OCR-RM-04): Multi-radius unsharp mask for slightly/moderately blurred text
+  // Step 6 (Gate D / WP-OCR-RM-04 + WP-UNIFIED-RM-01): Multi-radius unsharp mask for slightly/moderately
+  // blurred text, including re-checking blur AFTER deskew + border suppression so crisp UI borders
+  // cannot mask slightly blurred text and bilinear deskew softening is compensated cleanly.
   const preSharpenRgba = workRgba;
-  if (quality.blurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED) {
+  let effectiveBlurCategory = quality.blurCategory;
+  if (
+    effectiveBlurCategory === BLUR_CATEGORY.SHARP &&
+    (appliedDeskewDeg !== 0 || hadBorders)
+  ) {
+    const postGray = rgbaToWhiteCompositedGray(workRgba, workW, workH);
+    const postBlur = detectBlurMetrics(postGray, workW, workH, postTraits.contrastSpread);
+    if (
+      postBlur.blurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED ||
+      postBlur.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED
+    ) {
+      effectiveBlurCategory = postBlur.blurCategory;
+    } else if (appliedDeskewDeg !== 0 && postBlur.edgeSharpness < 125) {
+      // Bilinear deskew softening on slightly blurred / JPEG-compressed tilted pages
+      effectiveBlurCategory = BLUR_CATEGORY.SLIGHTLY_BLURRED;
+    }
+  }
+
+  if (effectiveBlurCategory === BLUR_CATEGORY.SLIGHTLY_BLURRED) {
     workRgba = applyMultiRadiusUnsharpRgba(workRgba, workW, workH, 2, 0.85, 6);
     mutated = true;
     operations.push('multi_unsharp_r2_0.85');
-  } else if (quality.blurCategory === BLUR_CATEGORY.MODERATELY_BLURRED) {
+  } else if (effectiveBlurCategory === BLUR_CATEGORY.MODERATELY_BLURRED) {
     workRgba = applyMultiRadiusUnsharpRgba(workRgba, workW, workH, 3, 2.0, 4);
     mutated = true;
     operations.push('multi_unsharp_r3_2.0');

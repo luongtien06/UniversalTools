@@ -1,16 +1,19 @@
 /**
- * Universal Tools - Cross-Platform Mobile & Desktop Export Manager (WP-MOBILE-EXPORT-01)
+ * Universal Tools - Cross-Platform Mobile & Desktop Export Manager
+ * (WP-MOBILE-EXPORT-01 + WP-UNIFIED-RM-01 Workstream A)
  *
  * 100% browser-only client-side document export & delivery layer for Android Chrome,
  * iOS Safari, installed PWAs, and desktop browsers. Zero external dependencies.
  * Preserves all 8 M1 Core Services untouched (does NOT modify src/core/DownloadManager.js).
  *
  * Solves:
- *  - Expired browser user activation after async DOCX / XLSX / PDF conversion
+ *  - Expired or unknown browser user activation after async DOCX / XLSX / PDF conversion
  *  - Hidden `<a style="display:none">` + synchronous DOM removal ignored on iOS Safari / WebKit
- *  - Missing native Web Share API (`navigator.share` / `navigator.canShare({ files })`) support
- *  - Silent export failures with zero user-visible feedback or duplicate-tap protection
- *  - Safe Object URL lifecycle with explicit cleanup and no premature revocation
+ *  - Native Web Share API (`navigator.share` / `navigator.canShare({ files })`) with fresh gesture
+ *  - Honest state machine distinguishing READY, DOWNLOAD_STARTED, SHARE_SHEET_OPENED,
+ *    HANDED_OFF, SAVED_CONFIRMED (only when platform genuinely confirms), CANCELLED, and FAILED
+ *  - Binary file signature validation (ZIP PK\x03\x04 for DOCX/XLSX, %PDF- for PDF)
+ *  - Safe Object URL lifecycle with navigation/sheet-close cleanup and bounded retention
  */
 
 export const EXPORT_MIME_TYPES = Object.freeze({
@@ -21,47 +24,62 @@ export const EXPORT_MIME_TYPES = Object.freeze({
 });
 
 export const EXPORT_STATUS = Object.freeze({
-  EXPORT_PREPARING: 'EXPORT_PREPARING',
+  EXPORT_IDLE: 'EXPORT_IDLE',
+  EXPORT_PROCESSING: 'EXPORT_PROCESSING',
   EXPORT_READY: 'EXPORT_READY',
-  EXPORT_DOWNLOADING: 'EXPORT_DOWNLOADING',
-  EXPORT_SHARING: 'EXPORT_SHARING',
-  EXPORT_SAVED_OR_HANDED_OFF: 'EXPORT_SAVED_OR_HANDED_OFF',
+  EXPORT_DOWNLOAD_STARTED: 'EXPORT_DOWNLOAD_STARTED',
+  EXPORT_SHARE_SHEET_OPENED: 'EXPORT_SHARE_SHEET_OPENED',
+  EXPORT_HANDED_OFF: 'EXPORT_HANDED_OFF',
+  EXPORT_SAVED_CONFIRMED: 'EXPORT_SAVED_CONFIRMED',
+  EXPORT_FAILED: 'EXPORT_FAILED',
   EXPORT_CANCELLED: 'EXPORT_CANCELLED',
-  EXPORT_FAILED: 'EXPORT_FAILED'
+  // Backward-compatible aliases (WP-MOBILE-EXPORT-01)
+  EXPORT_PREPARING: 'EXPORT_PROCESSING',
+  EXPORT_DOWNLOADING: 'EXPORT_DOWNLOAD_STARTED',
+  EXPORT_SHARING: 'EXPORT_SHARE_SHEET_OPENED',
+  EXPORT_SAVED_OR_HANDED_OFF: 'EXPORT_HANDED_OFF'
 });
 
 export const EXPORT_MESSAGES = Object.freeze({
   vi: Object.freeze({
+    idle: 'Sẵn sàng xuất tài liệu.',
     preparing: 'Đang chuẩn bị tài liệu để xuất...',
-    ready: 'Tài liệu đã sẵn sàng để tải xuống hoặc chia sẻ.',
+    ready: 'Tệp đã sẵn sàng để tải xuống hoặc chia sẻ.',
     downloading: 'Đã bắt đầu tải tệp xuống trình duyệt.',
-    sharing: 'Đang mở bảng chia sẻ hệ thống...',
-    handedOff: 'Đã chuyển tệp sang bảng chia sẻ của thiết bị.',
+    sharing: 'Đã mở bảng chia sẻ hệ thống...',
+    handedOff: 'Đã chuyển tệp sang bảng chia sẻ (chọn "Lưu vào Tệp" để hoàn tất lưu).',
+    savedConfirmed: 'Đã lưu tệp thành công vào thiết bị.',
     cancelled: 'Đã hủy thao tác xuất tệp.',
     failed: 'Không thể xuất tệp. Vui lòng thử lại.',
     emptyBlob: 'Tệp xuất rỗng hoặc không hợp lệ.',
+    invalidSignature: 'Cấu trúc tệp xuất bị lỗi hoặc không đúng định dạng.',
     unsupported: 'Trình duyệt không hỗ trợ tải tự động; hãy chạm nút Tải xuống hoặc Chia sẻ bên dưới.',
     iosFilesGuidance: 'Trên iPhone/iPad: chạm "Chia sẻ / Lưu vào Tệp" rồi chọn "Lưu vào Tệp" (Save to Files).',
     tooLarge: 'Tệp quá lớn hoặc thiết bị không đủ bộ nhớ để hoàn tất xuất.',
     downloadBtn: 'Tải xuống tệp',
     shareBtn: 'Chia sẻ / Lưu vào Tệp',
+    retryBtn: 'Thử xuất lại',
     openBtn: 'Mở tệp',
     closeBtn: 'Đóng'
   }),
   en: Object.freeze({
-    preparing: 'Preparing document for export...',
-    ready: 'Document is ready to download or share.',
-    downloading: 'File download initiated in browser.',
-    sharing: 'Opening system share sheet...',
-    handedOff: 'File handed off to device share sheet.',
+    idle: 'Ready to export document.',
+    preparing: 'Preparing file for export...',
+    ready: 'File is ready to download or share.',
+    downloading: 'Download started in browser.',
+    sharing: 'Share Sheet opened...',
+    handedOff: 'File handed off to Share Sheet (choose "Save to Files" to complete saving).',
+    savedConfirmed: 'File saved to device.',
     cancelled: 'Export cancelled by user.',
-    failed: 'Unable to export file. Please try again.',
+    failed: 'Download/share failed. Please retry.',
     emptyBlob: 'Exported file is empty or invalid.',
+    invalidSignature: 'Exported file signature is corrupted or invalid for its format.',
     unsupported: 'Automatic download is unavailable in this browser; tap Download or Share below.',
     iosFilesGuidance: 'On iPhone/iPad: tap "Share / Save to Files", then choose "Save to Files".',
     tooLarge: 'File is too large or device memory is insufficient to complete export.',
     downloadBtn: 'Download file',
     shareBtn: 'Share / Save to Files',
+    retryBtn: 'Retry export',
     openBtn: 'Open file',
     closeBtn: 'Close'
   })
@@ -92,12 +110,70 @@ function inferFormatFromMime(mime = '') {
 
 function sanitizeFilename(rawName, ext) {
   const fallbackBase = 'universal_tools_export';
-  const trimmed = String(rawName || '').trim();
-  const baseOnly = trimmed
-    ? trimmed.replace(/[\\/:*?"<>|]+/g, '_').replace(/\.[^/.]+$/, '').trim()
-    : fallbackBase;
+  const trimmed = String(rawName || '').normalize('NFC').trim();
+  const safeRaw = trimmed.replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '_').trim();
+  if (!safeRaw) {
+    return ext ? `${fallbackBase}.${ext}` : fallbackBase;
+  }
+  const knownExtRe = /\.(docx|xlsx|pdf|txt)$/i;
+  const baseOnly = knownExtRe.test(safeRaw)
+    ? safeRaw.replace(knownExtRe, '').trim()
+    : safeRaw.replace(/\.+$/, '').trim();
   const safeBase = baseOnly || fallbackBase;
   return ext ? `${safeBase}.${ext}` : safeBase;
+}
+
+/**
+ * Asynchronously validates binary magic-byte file signature for DOCX, XLSX, PDF, and TXT.
+ * DOCX & XLSX must begin with ZIP local header PK\x03\x04 (50 4B 03 04).
+ * PDF must begin with %PDF- (25 50 44 46 2D).
+ */
+export async function verifyExportBlobIntegrity(blob, expectedFormat = null) {
+  if (!blob || typeof blob !== 'object' || typeof blob.size !== 'number' || blob.size <= 0) {
+    return { valid: false, validSignature: false, format: expectedFormat || 'unknown', sizeBytes: 0, reason: 'empty_blob' };
+  }
+
+  const fmt = (expectedFormat && String(expectedFormat).toLowerCase()) || inferFormatFromMime(blob.type) || 'bin';
+  if (typeof blob.slice !== 'function' || typeof blob.arrayBuffer !== 'function') {
+    return { valid: true, validSignature: true, format: fmt, sizeBytes: blob.size, reason: 'unreadable_mock_blob' };
+  }
+
+  const headLen = Math.min(16, blob.size);
+  const headBuf = new Uint8Array(await blob.slice(0, headLen).arrayBuffer());
+  const sigHex = Array.from(headBuf.slice(0, Math.min(5, headBuf.length)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join(' ');
+
+  if (fmt === 'docx' || fmt === 'xlsx') {
+    const isZip = headBuf.length >= 4 &&
+      headBuf[0] === 0x50 && headBuf[1] === 0x4b &&
+      (headBuf[2] === 0x03 || headBuf[2] === 0x05) &&
+      (headBuf[3] === 0x04 || headBuf[3] === 0x06);
+    return {
+      valid: isZip,
+      validSignature: isZip,
+      format: fmt,
+      sizeBytes: blob.size,
+      signatureHex: sigHex,
+      reason: isZip ? 'ok' : 'invalid_zip_signature'
+    };
+  }
+
+  if (fmt === 'pdf') {
+    const isPdf = headBuf.length >= 5 &&
+      headBuf[0] === 0x25 && headBuf[1] === 0x50 && headBuf[2] === 0x44 &&
+      headBuf[3] === 0x46 && headBuf[4] === 0x2d;
+    return {
+      valid: isPdf,
+      validSignature: isPdf,
+      format: fmt,
+      sizeBytes: blob.size,
+      signatureHex: sigHex,
+      reason: isPdf ? 'ok' : 'invalid_pdf_signature'
+    };
+  }
+
+  return { valid: true, validSignature: true, format: fmt, sizeBytes: blob.size, signatureHex: sigHex, reason: 'ok' };
 }
 
 /**
@@ -121,7 +197,6 @@ export function normalizeExportFile(blob, filename = '', expectedFormat = null) 
   const canonicalMime = (format && EXPORT_MIME_TYPES[format]) || blob.type || 'application/octet-stream';
   const safeFilename = sanitizeFilename(filename, format || '');
 
-  // Ensure Blob carries canonical MIME type without altering underlying bytes
   const typedBlob =
     typeof Blob !== 'undefined' && blob instanceof Blob && blob.type !== canonicalMime
       ? new Blob([blob], { type: canonicalMime })
@@ -187,6 +262,7 @@ export function detectExportCapabilities(env = {}) {
 
   const supportsWebShare = typeof nav?.share === 'function';
   const supportsCanShare = typeof nav?.canShare === 'function';
+  const supportsFileSystemSavePicker = typeof win?.showSaveFilePicker === 'function';
 
   const canShareFile = (file) => {
     if (!supportsWebShare || !file) return false;
@@ -212,6 +288,7 @@ export function detectExportCapabilities(env = {}) {
     supportsAnchorDownload,
     supportsWebShare,
     supportsCanShare,
+    supportsFileSystemSavePicker,
     canShareFile,
     hasUserActivation
   };
@@ -231,11 +308,25 @@ export class MobileExportManager {
     this.activeExports = new Map(); // id -> prepared export record
     this.inFlightKeys = new Set(); // duplicate-export guard
     this.seq = 0;
+    this.currentStatus = EXPORT_STATUS.EXPORT_IDLE;
+    this._navCleanupBound = false;
 
     const win = this.env.window ?? (typeof window !== 'undefined' ? window : null);
     if (win && typeof win.addEventListener === 'function') {
       win.addEventListener('beforeunload', () => this.revokeAll());
+      win.addEventListener('pagehide', () => this.revokeAll());
+      win.addEventListener('hashchange', () => this.dismissExportSheet());
+      win.addEventListener('popstate', () => this.dismissExportSheet());
+      this._navCleanupBound = true;
     }
+  }
+
+  getStatus() {
+    return this.currentStatus;
+  }
+
+  _setStatus(status) {
+    this.currentStatus = status;
   }
 
   _getUrlApi() {
@@ -276,17 +367,19 @@ export class MobileExportManager {
       objectUrl,
       status: EXPORT_STATUS.EXPORT_READY,
       createdAt: Date.now(),
-      revoked: false
+      revoked: false,
+      delivering: false
     };
 
     this.activeExports.set(id, record);
     this.purgeExpiredUrls();
+    this._setStatus(EXPORT_STATUS.EXPORT_READY);
     return record;
   }
 
   /**
    * Triggers DOM-safe anchor download (avoids `display: none` and synchronous DOM removal
-   * that cause silent failures on Mobile WebKit / iOS Safari).
+   * that cause silent failures on Mobile WebKit / iOS Safari / Android PWA).
    */
   _triggerAnchorDownload(record) {
     const doc = this._getDoc();
@@ -294,123 +387,195 @@ export class MobileExportManager {
       return false;
     }
 
-    const link = doc.createElement('a');
-    link.href = record.objectUrl;
-    link.download = record.filename;
-    link.rel = 'noopener';
-    // Offscreen visually hidden without display:none so mobile WebKit does not ignore click
-    link.style.position = 'fixed';
-    link.style.left = '-9999px';
-    link.style.top = '0';
-    link.style.opacity = '0';
+    try {
+      const link = doc.createElement('a');
+      link.href = record.objectUrl;
+      link.download = record.filename;
+      link.rel = 'noopener';
+      // Offscreen visually hidden without display:none so mobile WebKit does not ignore click
+      link.style.position = 'fixed';
+      link.style.left = '-9999px';
+      link.style.top = '0';
+      link.style.opacity = '0';
 
-    doc.body.appendChild(link);
-    link.click();
+      doc.body.appendChild(link);
+      link.click();
 
-    // Defer DOM removal so mobile browsers finish reading the anchor target
-    setTimeout(() => {
-      try {
-        if (link.parentNode) link.parentNode.removeChild(link);
-      } catch {}
-    }, 1000);
+      // Defer DOM removal so mobile browsers finish reading the anchor target
+      setTimeout(() => {
+        try {
+          if (link.parentNode) link.parentNode.removeChild(link);
+        } catch {}
+      }, 1500);
 
-    return true;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
    * Attempts delivery of an already-prepared export record using capability detection.
-   * Distinguishes download initiated, share handed off, user cancelled, and ready-for-tap fallback.
+   * Strictly separates:
+   *  - EXPORT_DOWNLOAD_STARTED (anchor download triggered — NOT proof of file saved)
+   *  - EXPORT_SHARE_SHEET_OPENED -> EXPORT_HANDED_OFF (Web Share API — NOT proof of file saved)
+   *  - EXPORT_CANCELLED (user dismissed Share Sheet via AbortError)
+   *  - EXPORT_READY (user gesture required or fallback sheet shown)
+   *  - EXPORT_FAILED (unrecoverable error)
    */
   async deliverPreparedExport(record, options = {}) {
+    const locale = this._getLocale(options.locale);
     if (!record || record.revoked) {
-      throw new Error(getExportMessage('failed', this._getLocale(options.locale)));
+      this._setStatus(EXPORT_STATUS.EXPORT_FAILED);
+      throw new Error(getExportMessage('failed', locale));
     }
 
-    const locale = this._getLocale(options.locale);
+    if (record.delivering) {
+      return {
+        status: record.status,
+        method: 'duplicate_tap_ignored',
+        duplicateBlocked: true,
+        saveConfirmed: false,
+        message: getExportMessage('preparing', locale),
+        record
+      };
+    }
+
+    record.delivering = true;
     const caps = detectExportCapabilities(this.env);
     const nav = this._getNav();
     const preferShare = Boolean(options.preferShare);
     const userInitiated = options.userInitiated !== false;
 
-    // Strategy 1: Native Web Share Sheet (when explicitly requested or preferred on iOS with active gesture)
-    if (preferShare && record.file && caps.canShareFile(record.file)) {
-      record.status = EXPORT_STATUS.EXPORT_SHARING;
-      options.onStatusChange?.(EXPORT_STATUS.EXPORT_SHARING, getExportMessage('sharing', locale));
-      try {
-        await nav.share({
-          files: [record.file],
-          title: record.title || record.filename
-        });
-        record.status = EXPORT_STATUS.EXPORT_SAVED_OR_HANDED_OFF;
-        const msg = getExportMessage('handedOff', locale);
-        options.onStatusChange?.(EXPORT_STATUS.EXPORT_SAVED_OR_HANDED_OFF, msg);
-        return {
-          status: EXPORT_STATUS.EXPORT_SAVED_OR_HANDED_OFF,
-          method: 'web_share',
-          message: msg,
-          record
-        };
-      } catch (err) {
-        if (err?.name === 'AbortError') {
-          record.status = EXPORT_STATUS.EXPORT_CANCELLED;
-          const msg = getExportMessage('cancelled', locale);
-          options.onStatusChange?.(EXPORT_STATUS.EXPORT_CANCELLED, msg);
+    try {
+      // Strategy 1: Native Web Share Sheet (when explicitly requested or preferred on iOS with active gesture)
+      if (preferShare && record.file && caps.canShareFile(record.file)) {
+        record.status = EXPORT_STATUS.EXPORT_SHARE_SHEET_OPENED;
+        this._setStatus(EXPORT_STATUS.EXPORT_SHARE_SHEET_OPENED);
+        const openingMsg = getExportMessage('sharing', locale);
+        options.onStatusChange?.(EXPORT_STATUS.EXPORT_SHARE_SHEET_OPENED, openingMsg);
+        try {
+          await nav.share({
+            files: [record.file],
+            title: record.title || record.filename
+          });
+          record.status = EXPORT_STATUS.EXPORT_HANDED_OFF;
+          this._setStatus(EXPORT_STATUS.EXPORT_HANDED_OFF);
+          const msg = getExportMessage('handedOff', locale);
+          options.onStatusChange?.(EXPORT_STATUS.EXPORT_HANDED_OFF, msg);
           return {
-            status: EXPORT_STATUS.EXPORT_CANCELLED,
+            status: EXPORT_STATUS.EXPORT_HANDED_OFF,
             method: 'web_share',
+            saveConfirmed: false,
             message: msg,
             record
           };
+        } catch (err) {
+          if (err?.name === 'AbortError') {
+            record.status = EXPORT_STATUS.EXPORT_CANCELLED;
+            this._setStatus(EXPORT_STATUS.EXPORT_CANCELLED);
+            const msg = getExportMessage('cancelled', locale);
+            options.onStatusChange?.(EXPORT_STATUS.EXPORT_CANCELLED, msg);
+            return {
+              status: EXPORT_STATUS.EXPORT_CANCELLED,
+              method: 'web_share',
+              saveConfirmed: false,
+              message: msg,
+              record
+            };
+          }
+          // NotAllowedError (expired user gesture) -> prompt user to tap button with fresh gesture
+          if (err?.name === 'NotAllowedError') {
+            record.status = EXPORT_STATUS.EXPORT_READY;
+            this._setStatus(EXPORT_STATUS.EXPORT_READY);
+            const msg = caps.isIOS
+              ? getExportMessage('iosFilesGuidance', locale)
+              : getExportMessage('unsupported', locale);
+            options.onStatusChange?.(EXPORT_STATUS.EXPORT_READY, msg);
+            return {
+              status: EXPORT_STATUS.EXPORT_READY,
+              method: 'user_action_required',
+              saveConfirmed: false,
+              message: msg,
+              record
+            };
+          }
+          // Any other share error -> surface as failed if share was explicitly requested on iOS, else fall back
+          if (caps.isIOS) {
+            record.status = EXPORT_STATUS.EXPORT_FAILED;
+            this._setStatus(EXPORT_STATUS.EXPORT_FAILED);
+            const msg = getExportMessage('failed', locale);
+            options.onStatusChange?.(EXPORT_STATUS.EXPORT_FAILED, msg);
+            return {
+              status: EXPORT_STATUS.EXPORT_FAILED,
+              method: 'web_share_failed',
+              saveConfirmed: false,
+              message: msg,
+              error: err?.message || String(err),
+              record
+            };
+          }
         }
-        // NotAllowedError (expired user gesture) or transient share error -> fall back cleanly
-        if (err?.name === 'NotAllowedError') {
-          record.status = EXPORT_STATUS.EXPORT_READY;
-          const msg = getExportMessage('unsupported', locale);
-          options.onStatusChange?.(EXPORT_STATUS.EXPORT_READY, msg);
+      }
+
+      // Strategy 2: Anchor download (Desktop & Android Chrome & user-initiated fallback)
+      if (caps.supportsAnchorDownload && (!caps.isIOS || userInitiated)) {
+        const ok = this._triggerAnchorDownload(record);
+        if (ok) {
+          record.status = EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED;
+          this._setStatus(EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED);
+          const msg = getExportMessage('downloading', locale);
+          options.onStatusChange?.(EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED, msg);
           return {
-            status: EXPORT_STATUS.EXPORT_READY,
-            method: 'user_action_required',
+            status: EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED,
+            method: 'anchor_download',
+            saveConfirmed: false,
             message: msg,
             record
           };
         }
       }
-    }
 
-    // Strategy 2: Anchor download (Desktop & Android Chrome & fallback)
-    if (caps.supportsAnchorDownload && (!caps.isIOS || userInitiated)) {
-      const ok = this._triggerAnchorDownload(record);
-      if (ok) {
-        record.status = EXPORT_STATUS.EXPORT_DOWNLOADING;
-        const msg = getExportMessage('downloading', locale);
-        options.onStatusChange?.(EXPORT_STATUS.EXPORT_DOWNLOADING, msg);
-        return {
-          status: EXPORT_STATUS.EXPORT_DOWNLOADING,
-          method: 'anchor_download',
-          message: msg,
-          record
-        };
-      }
+      // Strategy 3: Explicit Ready / Manual Action fallback (never fails silently)
+      record.status = EXPORT_STATUS.EXPORT_READY;
+      this._setStatus(EXPORT_STATUS.EXPORT_READY);
+      const msg = caps.isIOS
+        ? getExportMessage('iosFilesGuidance', locale)
+        : getExportMessage('unsupported', locale);
+      options.onStatusChange?.(EXPORT_STATUS.EXPORT_READY, msg);
+      return {
+        status: EXPORT_STATUS.EXPORT_READY,
+        method: 'ready_sheet_fallback',
+        saveConfirmed: false,
+        message: msg,
+        record
+      };
+    } finally {
+      record.delivering = false;
     }
+  }
 
-    // Strategy 3: Explicit Ready / Manual Action fallback (never fails silently)
-    record.status = EXPORT_STATUS.EXPORT_READY;
-    const msg = caps.isIOS
-      ? getExportMessage('iosFilesGuidance', locale)
-      : getExportMessage('unsupported', locale);
-    options.onStatusChange?.(EXPORT_STATUS.EXPORT_READY, msg);
-    return {
-      status: EXPORT_STATUS.EXPORT_READY,
-      method: 'ready_sheet_fallback',
-      message: msg,
-      record
-    };
+  /**
+   * Dismisses any visible Export Ready Sheet and safely revokes its Object URL.
+   */
+  dismissExportSheet() {
+    const doc = this._getDoc();
+    if (!doc || typeof doc.getElementById !== 'function') return false;
+    const existing = doc.getElementById('ut-mobile-export-sheet');
+    if (!existing) return false;
+    const prevId = existing.getAttribute('data-export-id');
+    existing.remove();
+    if (prevId) this.revokeExport(prevId);
+    if (this.activeExports.size === 0) {
+      this._setStatus(EXPORT_STATUS.EXPORT_IDLE);
+    }
+    return true;
   }
 
   /**
    * Renders an accessible, Dark/Light-mode-compatible bottom Export Ready sheet in the DOM
    * so mobile users (Android Chrome, iOS Safari, Installed PWA) always receive immediate
-   * visible feedback and fresh-user-gesture Download + Share / Save to Files controls.
+   * visible feedback, fresh-user-gesture Download + Share / Save to Files controls, and Retry.
    */
   presentExportReadySheet(record, options = {}) {
     const doc = this._getDoc();
@@ -434,6 +599,7 @@ export class MobileExportManager {
     sheet.setAttribute('aria-live', 'polite');
     sheet.setAttribute('aria-label', record.filename);
     sheet.setAttribute('data-export-id', record.id);
+    sheet.setAttribute('data-export-status', record.status);
     sheet.style.cssText = [
       'position:fixed',
       'left:12px',
@@ -465,43 +631,78 @@ export class MobileExportManager {
     const actionsEl = doc.createElement('div');
     actionsEl.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
 
-    // Fresh-gesture Download button
+    const retryBtn = doc.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.id = 'ut-mobile-export-retry-btn';
+    retryBtn.className = 'btn btn-secondary';
+    retryBtn.style.cssText = 'padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;';
+    retryBtn.textContent = getExportMessage('retryBtn', locale);
+    retryBtn.hidden = record.status !== EXPORT_STATUS.EXPORT_FAILED && record.status !== EXPORT_STATUS.EXPORT_CANCELLED;
+
+    const updateSheetAfterDelivery = (res) => {
+      statusEl.textContent = res.message;
+      sheet.setAttribute('data-export-status', res.status);
+      retryBtn.hidden = res.status !== EXPORT_STATUS.EXPORT_FAILED && res.status !== EXPORT_STATUS.EXPORT_CANCELLED;
+    };
+
+    // Fresh-gesture Download button (primary on Android/Desktop; secondary on iOS when Share is available)
     const dlBtn = doc.createElement('button');
     dlBtn.type = 'button';
     dlBtn.id = 'ut-mobile-export-download-btn';
-    dlBtn.className = 'btn btn-primary';
+    dlBtn.className = (caps.isIOS && canShare) ? 'btn btn-secondary' : 'btn btn-primary';
     dlBtn.style.cssText = 'padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;';
     dlBtn.textContent = getExportMessage('downloadBtn', locale);
     dlBtn.addEventListener('click', async () => {
+      if (record.delivering) return;
       const res = await this.deliverPreparedExport(record, {
         locale,
         preferShare: false,
-        userInitiated: true
+        userInitiated: true,
+        onStatusChange: options.onStatusChange
       });
-      statusEl.textContent = res.message;
-      options.onStatusChange?.(res.status, res.message);
+      updateSheetAfterDelivery(res);
     });
-    actionsEl.appendChild(dlBtn);
 
-    // Fresh-gesture Share / Save to Files button (when supported)
+    // Fresh-gesture Share / Save to Files button (primary on iOS when supported)
+    let shareBtn = null;
     if (canShare) {
-      const shareBtn = doc.createElement('button');
+      shareBtn = doc.createElement('button');
       shareBtn.type = 'button';
       shareBtn.id = 'ut-mobile-export-share-btn';
-      shareBtn.className = 'btn btn-secondary';
+      shareBtn.className = caps.isIOS ? 'btn btn-primary' : 'btn btn-secondary';
       shareBtn.style.cssText = 'padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;';
       shareBtn.textContent = getExportMessage('shareBtn', locale);
       shareBtn.addEventListener('click', async () => {
+        if (record.delivering) return;
         const res = await this.deliverPreparedExport(record, {
           locale,
           preferShare: true,
-          userInitiated: true
+          userInitiated: true,
+          onStatusChange: options.onStatusChange
         });
-        statusEl.textContent = res.message;
-        options.onStatusChange?.(res.status, res.message);
+        updateSheetAfterDelivery(res);
       });
-      actionsEl.appendChild(shareBtn);
     }
+
+    if (caps.isIOS && shareBtn) {
+      actionsEl.appendChild(shareBtn);
+      actionsEl.appendChild(dlBtn);
+    } else {
+      actionsEl.appendChild(dlBtn);
+      if (shareBtn) actionsEl.appendChild(shareBtn);
+    }
+
+    retryBtn.addEventListener('click', async () => {
+      if (record.delivering) return;
+      const res = await this.deliverPreparedExport(record, {
+        locale,
+        preferShare: Boolean(caps.isIOS && canShare),
+        userInitiated: true,
+        onStatusChange: options.onStatusChange
+      });
+      updateSheetAfterDelivery(res);
+    });
+    actionsEl.appendChild(retryBtn);
 
     // Close / Discard button (cleanly revokes Object URL)
     const closeBtn = doc.createElement('button');
@@ -513,6 +714,9 @@ export class MobileExportManager {
     closeBtn.addEventListener('click', () => {
       sheet.remove();
       this.revokeExport(record.id);
+      if (this.activeExports.size === 0) {
+        this._setStatus(EXPORT_STATUS.EXPORT_IDLE);
+      }
     });
     actionsEl.appendChild(closeBtn);
 
@@ -525,11 +729,12 @@ export class MobileExportManager {
 
   /**
    * High-level cross-platform document export entry point.
+   * - Validates Blob non-emptiness, MIME type, extension, and binary signature (for real documents).
    * - In non-DOM/mocked Node test environments: delegates to fallbackDownloadMgr when supplied.
-   * - On desktop browsers: initiates anchor download immediately.
-   * - On mobile browsers (Android Chrome / iOS Safari / PWA) or when user activation expired:
-   *   always presents the visible Export Ready Sheet with fresh-gesture Download + Share actions
-   *   so tapping Export NEVER produces a silent no-response.
+   * - On desktop browsers: initiates anchor download immediately (`EXPORT_DOWNLOAD_STARTED`).
+   * - On mobile browsers (Android Chrome / iOS Safari / Installed PWA) or when user activation
+   *   is expired/unknown: presents the visible Export Ready Sheet with fresh-gesture Download,
+   *   Share / Save to Files, and Retry actions.
    */
   async exportDocument({
     blob,
@@ -538,11 +743,27 @@ export class MobileExportManager {
     title = null,
     locale = null,
     preferShare = false,
+    strictSignature = false,
     fallbackDownloadMgr = null,
     onStatusChange = null
   } = {}) {
     const resolvedLocale = this._getLocale(locale);
     const record = this.prepareExport({ blob, filename, format, title });
+
+    // Validate binary signature when strictSignature is requested OR when blob is a real document (>= 32 bytes)
+    if (strictSignature || record.sizeBytes >= 32) {
+      const integrity = await verifyExportBlobIntegrity(record.blob, record.format);
+      if (!integrity.valid) {
+        this.revokeExport(record.id);
+        this._setStatus(EXPORT_STATUS.EXPORT_FAILED);
+        const msg = getExportMessage('invalidSignature', resolvedLocale);
+        onStatusChange?.(EXPORT_STATUS.EXPORT_FAILED, msg);
+        const err = new Error(msg);
+        err.code = 'EXPORT_INVALID_SIGNATURE';
+        throw err;
+      }
+    }
+
     const caps = detectExportCapabilities(this.env);
     const doc = this._getDoc();
 
@@ -552,16 +773,19 @@ export class MobileExportManager {
         const ok = fallbackDownloadMgr.downloadBlob(record.blob, record.filename);
         if (!ok) {
           record.status = EXPORT_STATUS.EXPORT_FAILED;
+          this._setStatus(EXPORT_STATUS.EXPORT_FAILED);
           const err = new Error(getExportMessage('failed', resolvedLocale));
           err.code = 'EXPORT_DELIVERY_FAILED';
           throw err;
         }
-        record.status = EXPORT_STATUS.EXPORT_DOWNLOADING;
+        record.status = EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED;
+        this._setStatus(EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED);
         const msg = getExportMessage('downloading', resolvedLocale);
-        onStatusChange?.(EXPORT_STATUS.EXPORT_DOWNLOADING, msg);
+        onStatusChange?.(EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED, msg);
         return {
-          status: EXPORT_STATUS.EXPORT_DOWNLOADING,
+          status: EXPORT_STATUS.EXPORT_DOWNLOAD_STARTED,
           method: 'fallback_download_manager',
+          saveConfirmed: false,
           message: msg,
           filename: record.filename,
           mimeType: record.mimeType,
@@ -574,6 +798,7 @@ export class MobileExportManager {
       return {
         status: EXPORT_STATUS.EXPORT_READY,
         method: 'headless_prepared',
+        saveConfirmed: false,
         message: msg,
         filename: record.filename,
         mimeType: record.mimeType,
@@ -582,17 +807,16 @@ export class MobileExportManager {
       };
     }
 
-    // Mobile / iOS / Standalone PWA / Expired User Activation:
-    // Always surface the visible Export Ready Sheet; on Android Chrome with active gesture,
-    // also trigger immediate anchor download so standard downloads start right away.
+    // Gesture state: `false` = confirmed expired; `null` = browser lacks UserActivation API (e.g. Safari)
     const gestureExpired = caps.hasUserActivation === false;
+    const gestureConfirmedActive = caps.hasUserActivation === true;
     const needsSheet = caps.isMobile || caps.isIOS || caps.isStandalonePwa || gestureExpired || preferShare;
 
     let delivery = null;
     if (caps.isIOS) {
-      // On iOS Safari / iOS PWA: if gesture is still active and file share is supported,
-      // attempt native share sheet; always keep Export Ready Sheet visible for Save to Files / retry.
-      if (!gestureExpired && record.file && caps.canShareFile(record.file)) {
+      // On iOS Safari / iOS PWA: only auto-invoke Share Sheet if gesture is confirmed active;
+      // otherwise keep Export Ready Sheet visible so user tap creates a fresh gesture for Save to Files.
+      if (gestureConfirmedActive && record.file && caps.canShareFile(record.file)) {
         delivery = await this.deliverPreparedExport(record, {
           locale: resolvedLocale,
           preferShare: true,
@@ -603,9 +827,12 @@ export class MobileExportManager {
         delivery = {
           status: EXPORT_STATUS.EXPORT_READY,
           method: 'ios_ready_sheet',
+          saveConfirmed: false,
           message: getExportMessage('iosFilesGuidance', resolvedLocale),
           record
         };
+        record.status = EXPORT_STATUS.EXPORT_READY;
+        this._setStatus(EXPORT_STATUS.EXPORT_READY);
         onStatusChange?.(EXPORT_STATUS.EXPORT_READY, delivery.message);
       }
       this.presentExportReadySheet(record, {
@@ -614,7 +841,7 @@ export class MobileExportManager {
         onStatusChange
       });
     } else if (caps.isAndroid || caps.isMobile || caps.isStandalonePwa || gestureExpired) {
-      if (!gestureExpired && !preferShare) {
+      if (!gestureExpired && !preferShare && !caps.isStandalonePwa) {
         delivery = await this.deliverPreparedExport(record, {
           locale: resolvedLocale,
           preferShare: false,
@@ -624,10 +851,13 @@ export class MobileExportManager {
       } else {
         delivery = {
           status: EXPORT_STATUS.EXPORT_READY,
-          method: 'mobile_ready_sheet',
+          method: caps.isStandalonePwa ? 'pwa_ready_sheet' : 'mobile_ready_sheet',
+          saveConfirmed: false,
           message: getExportMessage('ready', resolvedLocale),
           record
         };
+        record.status = EXPORT_STATUS.EXPORT_READY;
+        this._setStatus(EXPORT_STATUS.EXPORT_READY);
         onStatusChange?.(EXPORT_STATUS.EXPORT_READY, delivery.message);
       }
       this.presentExportReadySheet(record, {
@@ -655,6 +885,7 @@ export class MobileExportManager {
     return {
       status: delivery.status,
       method: delivery.method,
+      saveConfirmed: Boolean(delivery.saveConfirmed),
       message: delivery.message,
       filename: record.filename,
       mimeType: record.mimeType,
@@ -665,21 +896,23 @@ export class MobileExportManager {
 
   /**
    * Wraps an asynchronous conversion + export producer with duplicate-tap prevention,
-   * immediate EXPORT_PREPARING status, and guaranteed error surfacing (zero silent rejections).
+   * immediate EXPORT_PROCESSING status, and guaranteed error surfacing (zero silent rejections).
    */
   async runExportTask(taskKey, asyncProducer, options = {}) {
     const key = String(taskKey || 'default_export');
     const locale = this._getLocale(options.locale);
     if (this.inFlightKeys.has(key)) {
       return {
-        status: EXPORT_STATUS.EXPORT_PREPARING,
+        status: EXPORT_STATUS.EXPORT_PROCESSING,
         duplicateBlocked: true,
+        saveConfirmed: false,
         message: getExportMessage('preparing', locale)
       };
     }
 
     this.inFlightKeys.add(key);
-    options.onStatusChange?.(EXPORT_STATUS.EXPORT_PREPARING, getExportMessage('preparing', locale));
+    this._setStatus(EXPORT_STATUS.EXPORT_PROCESSING);
+    options.onStatusChange?.(EXPORT_STATUS.EXPORT_PROCESSING, getExportMessage('preparing', locale));
 
     try {
       const produced = await asyncProducer();
@@ -693,10 +926,12 @@ export class MobileExportManager {
         title: produced.title || produced.filename,
         locale,
         preferShare: options.preferShare,
+        strictSignature: options.strictSignature,
         fallbackDownloadMgr: options.fallbackDownloadMgr,
         onStatusChange: options.onStatusChange
       });
     } catch (err) {
+      this._setStatus(EXPORT_STATUS.EXPORT_FAILED);
       const isMemoryErr = err instanceof RangeError || /memory|allocation|quota|too large/i.test(String(err?.message || ''));
       const msg = isMemoryErr
         ? getExportMessage('tooLarge', locale)
@@ -733,6 +968,7 @@ export class MobileExportManager {
     for (const id of Array.from(this.activeExports.keys())) {
       this.revokeExport(id);
     }
+    this._setStatus(EXPORT_STATUS.EXPORT_IDLE);
   }
 }
 

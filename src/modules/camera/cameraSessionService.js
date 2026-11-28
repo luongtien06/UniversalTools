@@ -823,8 +823,9 @@ export class CameraSessionService {
       onProgress(70, 'Đang tái tạo hàng, cột và khối văn bản Excel từ kết quả OCR...');
     }
     const built = await buildReconstructedXlsxWorkbook(pageEntries, fileName);
+    let exportDelivery = null;
     if (autoDownload) {
-      await mobileExportManager.exportDocument({
+      exportDelivery = await mobileExportManager.exportDocument({
         blob: built.xlsxBlob,
         filename: built.filename,
         format: 'xlsx',
@@ -832,7 +833,7 @@ export class CameraSessionService {
       });
     }
     if (typeof onProgress === 'function') {
-      onProgress(100, 'Xuất Camera Scan sang Excel thành công!');
+      onProgress(100, exportDelivery?.message || 'Tệp Excel từ Camera Scan đã sẵn sàng.');
     }
     return {
       xlsxBlob: built.xlsxBlob,
@@ -844,7 +845,8 @@ export class CameraSessionService {
       blocksSummary: built.blocksSummary,
       pageCount: pageEntries.length,
       size: built.xlsxBlob.size,
-      mode: 'reconstructed_ocr_layout'
+      mode: 'reconstructed_ocr_layout',
+      exportDelivery
     };
   }
 
@@ -934,8 +936,9 @@ export class CameraSessionService {
 
       const docxBlob = await buildDocxBlob(docIR, { title: fileName });
       const outputFileName = `${fileName}_scan.docx`;
+      let exportDelivery = null;
       if (autoDownload) {
-        await mobileExportManager.exportDocument({
+        exportDelivery = await mobileExportManager.exportDocument({
           blob: docxBlob,
           filename: outputFileName,
           format: 'docx',
@@ -943,9 +946,9 @@ export class CameraSessionService {
         });
       }
 
-      ctx.reportProgress(100, 'Xuất Camera Scan sang Word thành công!');
+      ctx.reportProgress(100, exportDelivery?.message || 'Tệp Word từ Camera Scan đã sẵn sàng.');
       ctx.complete({ filename: outputFileName, pageCount: pageIRs.length, size: docxBlob.size });
-      return { docxBlob, filename: outputFileName, pageCount: pageIRs.length, size: docxBlob.size, taskId: ctx.taskId };
+      return { docxBlob, filename: outputFileName, pageCount: pageIRs.length, size: docxBlob.size, taskId: ctx.taskId, exportDelivery };
     } catch (err) {
       ctx.fail(err, 'Camera to Word');
       throw err;
@@ -1028,8 +1031,9 @@ export class CameraSessionService {
       const built = await buildOcrPdf({ pages: exportPages, title: fileName });
       const { pdfBytes, pdfBlob } = built;
       const outputFileName = `${fileName}_scan.pdf`;
+      let exportDelivery = null;
       if (autoDownload) {
-        await mobileExportManager.exportDocument({
+        exportDelivery = await mobileExportManager.exportDocument({
           blob: pdfBlob,
           filename: outputFileName,
           format: 'pdf',
@@ -1037,7 +1041,7 @@ export class CameraSessionService {
         });
       }
 
-      ctx.reportProgress(100, 'Xuất Camera Scan sang PDF thành công!');
+      ctx.reportProgress(100, exportDelivery?.message || 'Tệp PDF từ Camera Scan đã sẵn sàng.');
       ctx.complete({ filename: outputFileName, pageCount: built.pageCount, size: pdfBlob.size });
       return {
         pdfBlob,
@@ -1046,7 +1050,8 @@ export class CameraSessionService {
         pageCount: built.pageCount,
         mode: built.mode,
         size: pdfBlob.size,
-        taskId: ctx.taskId
+        taskId: ctx.taskId,
+        exportDelivery
       };
     } catch (err) {
       ctx.fail(err, 'Camera to PDF');
