@@ -1,8 +1,9 @@
 /**
- * Universal Tools - OCR Result Semantic Classifier (WP-OCR-RM-02 Gate 1)
- * Distinguishes reliable OCR text from partial, low-confidence, and non-text false positives
- * using multi-signal evidence (confidence distribution, Unicode letter/digit plausibility,
- * coherent word ratio, and single-character noise ratio).
+ * Universal Tools - OCR Result Semantic Classifier (WP-OCR-RM-02 + WP-OCR-RM-03 Gate E)
+ * Distinguishes reliable OCR text from partial, low-confidence, insufficient-quality,
+ * and non-text false positives using multi-signal evidence (confidence distribution,
+ * Unicode letter/digit plausibility, coherent word ratio, single-character noise ratio,
+ * and measured image quality metrics).
  * Never silently deletes raw OCR text — preserves rawText separately from displayText.
  */
 
@@ -11,7 +12,8 @@ export const OCR_RESULT_CLASSIFICATION = Object.freeze({
   OCR_PARTIAL: 'OCR_PARTIAL',
   LOW_CONFIDENCE: 'LOW_CONFIDENCE',
   NO_TEXT_DETECTED: 'NO_TEXT_DETECTED',
-  OCR_FAILED: 'OCR_FAILED'
+  OCR_FAILED: 'OCR_FAILED',
+  IMAGE_QUALITY_INSUFFICIENT: 'IMAGE_QUALITY_INSUFFICIENT'
 });
 
 const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
@@ -67,24 +69,58 @@ function isCoherentToken(token) {
 }
 
 /**
- * Classifies an OCR recognition result into one of the five semantic states:
- * OCR_SUCCESS | OCR_PARTIAL | LOW_CONFIDENCE | NO_TEXT_DETECTED | OCR_FAILED
+ * Builds actionable, honest user-facing quality advisories from measured Gate B image quality.
+ * Never claims enhancement succeeded if recognition remains unreliable.
+ */
+export function buildImageQualityWarnings(imageQuality, isReliable = true) {
+  const notes = [];
+  if (!imageQuality || typeof imageQuality !== 'object') return notes;
+
+  if (imageQuality.blurCategory === 'SEVERELY_BLURRED') {
+    notes.push('Ảnh bị mờ nặng, không đủ độ nét để nhận diện đáng tin cậy. Vui lòng chụp lại rõ nét hơn.');
+  } else if (imageQuality.blurCategory === 'MODERATELY_BLURRED') {
+    notes.push('Ảnh hơi mờ; kết quả OCR có thể bị sai lệch một số ký tự hoặc dấu tiếng Việt.');
+  } else if (imageQuality.blurCategory === 'SLIGHTLY_BLURRED' && !isReliable) {
+    notes.push('Ảnh có độ mờ nhẹ; vui lòng kiểm tra lại văn bản nhận diện.');
+  }
+
+  if (imageQuality.resolutionStatus === 'TOO_SMALL') {
+    notes.push('Kích thước chữ hoặc độ phân giải ảnh quá nhỏ để nhận diện chính xác.');
+  }
+
+  if (imageQuality.shouldDeskew && Math.abs(Number(imageQuality.appliedSkewCorrectionDeg || 0)) >= 0.8) {
+    notes.push(`Tài liệu bị nghiêng (${imageQuality.skewAngleDeg}°); đã tự động xoay cân chỉnh (${imageQuality.appliedSkewCorrectionDeg}°).`);
+  }
+
+  if (imageQuality.hasUnevenIllumination && !isReliable) {
+    notes.push('Ánh sáng trên ảnh không đều hoặc có vùng đổ bóng; vui lòng chụp lại nơi đủ sáng.');
+  }
+
+  if (imageQuality.hasPerspectiveDistortion && imageQuality.perspectiveRecommendation) {
+    notes.push(imageQuality.perspectiveRecommendation);
+  }
+
+  return notes;
+}
+
+/**
+ * Classifies an OCR recognition result into one of the six semantic states:
+ * OCR_SUCCESS | OCR_PARTIAL | LOW_CONFIDENCE | NO_TEXT_DETECTED | OCR_FAILED | IMAGE_QUALITY_INSUFFICIENT
  *
  * @param {Object} ocrResult - Normalized OcrResult ({ text, rawText?, confidence, blocks? })
  * @param {Object} [options]
  * @param {boolean} [options.failed=false]
- * @returns {{
- *   classification: string,
- *   confidence: number,
- *   isReliable: boolean,
- *   hasUncertainText: boolean,
- *   rawText: string,
- *   displayText: string,
- *   warnings: string[],
- *   stats: Object
- * }}
+ * @param {Object|null} [options.imageQuality=null]
  */
 export function classifyOcrResult(ocrResult, options = {}) {
+  const imageQuality = options.imageQuality || null;
+  const severelyDegradedInput = Boolean(
+    imageQuality && (
+      imageQuality.blurCategory === 'SEVERELY_BLURRED' ||
+      imageQuality.resolutionStatus === 'TOO_SMALL'
+    )
+  );
+
   if (options.failed || !ocrResult) {
     return {
       classification: OCR_RESULT_CLASSIFICATION.OCR_FAILED,
@@ -114,6 +150,29 @@ export function classifyOcrResult(ocrResult, options = {}) {
     : 0;
 
   if (rawText.length === 0) {
+    if (severelyDegradedInput) {
+      return {
+        classification: OCR_RESULT_CLASSIFICATION.IMAGE_QUALITY_INSUFFICIENT,
+        confidence: pageConfidence,
+        isReliable: false,
+        hasUncertainText: false,
+        rawText: '',
+        displayText: '',
+        warnings: buildImageQualityWarnings(imageQuality, false),
+        stats: {
+          charCount: 0,
+          nonWhitespaceChars: 0,
+          alnumRatio: 0,
+          wordCount: 0,
+          coherentWordCount: 0,
+          coherentWordRatio: 0,
+          singleCharNoiseRatio: 0,
+          meanWordConfidence: pageConfidence,
+          highConfidenceWordRatio: 0
+        }
+      };
+    }
+
     return {
       classification: OCR_RESULT_CLASSIFICATION.NO_TEXT_DETECTED,
       confidence: pageConfidence,
@@ -188,6 +247,23 @@ export function classifyOcrResult(ocrResult, options = {}) {
     highConfidenceWordRatio: Number(highConfidenceWordRatio.toFixed(4))
   };
 
+  // Rule 0 (Gate E): Severely blurred / too-small image with unreliable recognition -> IMAGE_QUALITY_INSUFFICIENT
+  if (severelyDegradedInput && (effectiveConfidence < 62 || coherentWordRatio < 0.65 || alnumRatio < 0.55)) {
+    const qualityWarnings = buildImageQualityWarnings(imageQuality, false);
+    return {
+      classification: OCR_RESULT_CLASSIFICATION.IMAGE_QUALITY_INSUFFICIENT,
+      confidence: pageConfidence,
+      isReliable: false,
+      hasUncertainText: rawText.length > 0,
+      rawText,
+      displayText: '',
+      warnings: qualityWarnings.length > 0
+        ? qualityWarnings
+        : ['Chất lượng ảnh không đủ để nhận diện đáng tin cậy. Vui lòng chụp lại rõ nét hơn.'],
+      stats
+    };
+  }
+
   // Rule 1: Clearly non-text false positive (random symbols, edge noise, low confidence garbage)
   const isNoTextFalsePositive =
     alnumCount === 0 ||
@@ -218,6 +294,7 @@ export function classifyOcrResult(ocrResult, options = {}) {
     (blockWords.length >= 4 && highConfidenceWordRatio < 0.35 && effectiveConfidence < 65);
 
   if (isLowConfidence) {
+    const qualityWarnings = buildImageQualityWarnings(imageQuality, false);
     return {
       classification: OCR_RESULT_CLASSIFICATION.LOW_CONFIDENCE,
       confidence: pageConfidence,
@@ -226,7 +303,8 @@ export function classifyOcrResult(ocrResult, options = {}) {
       rawText,
       displayText: rawText,
       warnings: [
-        `Độ tin cậy nhận diện thấp (${Math.round(pageConfidence)}%). Kết quả có thể chứa ký tự sai lệch — vui lòng kiểm tra lại.`
+        `Độ tin cậy nhận diện thấp (${Math.round(pageConfidence)}%). Kết quả có thể chứa ký tự sai lệch — vui lòng kiểm tra lại.`,
+        ...qualityWarnings
       ],
       stats
     };
@@ -238,6 +316,7 @@ export function classifyOcrResult(ocrResult, options = {}) {
     (blockWords.length >= 5 && highConfidenceWordRatio < 0.65 && effectiveConfidence < 78);
 
   if (isPartial) {
+    const qualityWarnings = buildImageQualityWarnings(imageQuality, false);
     return {
       classification: OCR_RESULT_CLASSIFICATION.OCR_PARTIAL,
       confidence: pageConfidence,
@@ -246,13 +325,15 @@ export function classifyOcrResult(ocrResult, options = {}) {
       rawText,
       displayText: rawText,
       warnings: [
-        `Một số vùng văn bản có độ tin cậy chưa cao (${Math.round(pageConfidence)}%). Một vài từ có thể bị thiếu hoặc cần rà soát.`
+        `Một số vùng văn bản có độ tin cậy chưa cao (${Math.round(pageConfidence)}%). Một vài từ có thể bị thiếu hoặc cần rà soát.`,
+        ...qualityWarnings
       ],
       stats
     };
   }
 
-  // Rule 4: Reliable OCR recognition
+  // Rule 4: Reliable OCR recognition (still surface helpful advisories like deskew applied or mild perspective)
+  const advisoryWarnings = buildImageQualityWarnings(imageQuality, true);
   return {
     classification: OCR_RESULT_CLASSIFICATION.OCR_SUCCESS,
     confidence: pageConfidence,
@@ -260,7 +341,7 @@ export function classifyOcrResult(ocrResult, options = {}) {
     hasUncertainText: false,
     rawText,
     displayText: rawText,
-    warnings: [],
+    warnings: advisoryWarnings,
     stats
   };
 }

@@ -302,13 +302,15 @@ export function createImagePanelController(options = {}) {
         }
 
         if (resultMetrics) {
-          const classLabelKey = cls === 'NO_TEXT_DETECTED'
-            ? 'modules.ocr.common.classNoText'
-            : cls === 'LOW_CONFIDENCE'
-              ? 'modules.ocr.common.classLowConfidence'
-              : cls === 'OCR_PARTIAL'
-                ? 'modules.ocr.common.classPartial'
-                : 'modules.ocr.common.classSuccess';
+          const classLabelKey = cls === 'IMAGE_QUALITY_INSUFFICIENT'
+            ? 'modules.ocr.common.classQualityInsufficient'
+            : cls === 'NO_TEXT_DETECTED'
+              ? 'modules.ocr.common.classNoText'
+              : cls === 'LOW_CONFIDENCE'
+                ? 'modules.ocr.common.classLowConfidence'
+                : cls === 'OCR_PARTIAL'
+                  ? 'modules.ocr.common.classPartial'
+                  : 'modules.ocr.common.classSuccess';
           const baseMetrics = t('modules.ocr.image.confidence', {
             value: uiState.result.confidence ?? 0,
             ms: uiState.result.durationMs ?? 0

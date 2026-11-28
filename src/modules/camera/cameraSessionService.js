@@ -566,26 +566,68 @@ export class CameraSessionService {
         applied: Boolean(prep.preprocessed),
         operations: Array.isArray(prep.operations) ? [...prep.operations] : [],
         scale: prep.scale || 1,
-        pad: prep.pad || 0
+        pad: prep.pad || 0,
+        appliedDeskewDeg: prep.appliedDeskewDeg || 0,
+        imageQuality: prep.quality || null
       };
 
       // 3. Execute local Tesseract.js 7.0.0 recognition with single approved language
       const engine = await this._getOcrEngine(ocrEngine);
-      const engineResult = await engine.recognize(prep.workerInput, {
+      const primaryPsm = prep.recommendedPsm ?? 3;
+      let engineResult = await engine.recognize(prep.workerInput, {
         languages: [lang],
+        pageSegMode: primaryPsm,
         pathOverrides,
         onProgress
       });
 
       // 4. Remap bounding boxes back to original captured image coordinates
-      const mappedBlocks = remapOcrBlocks(engineResult.blocks, prep, sourceW, sourceH);
-      const words = extractWordsFromBlocks(mappedBlocks);
+      let mappedBlocks = remapOcrBlocks(engineResult.blocks, prep, sourceW, sourceH);
 
-      // 5. Semantic classification (filters non-text garbage without destroying rawText)
-      const classified = classifyOcrResult({
-        ...engineResult,
-        blocks: mappedBlocks
-      });
+      // 5. Semantic classification (incorporates Gate B imageQuality & preserves rawText)
+      let classified = classifyOcrResult(
+        { ...engineResult, blocks: mappedBlocks },
+        { imageQuality: prep.quality || null }
+      );
+
+      // Controlled candidate evaluation for difficult camera captures (Gate C8, max 2 passes)
+      if (
+        Array.isArray(prep.candidates) &&
+        prep.candidates.length > 0 &&
+        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < 82)
+      ) {
+        const scoreCandidate = (res, cls) => {
+          const st = cls.stats || {};
+          const conf = Number(res.confidence || 0);
+          const coh = Number(st.coherentWordRatio || 0);
+          const wCount = Number(st.coherentWordCount || 0);
+          const noise = Number(st.singleCharNoiseRatio || 0);
+          return conf * 0.55 + coh * 35 + Math.min(25, wCount * 0.6) - noise * 25;
+        };
+        let bestScore = scoreCandidate(engineResult, classified);
+        for (const cand of prep.candidates.slice(0, 2)) {
+          const candRes = await engine.recognize(cand.workerInput, {
+            languages: [lang],
+            pageSegMode: cand.psm ?? primaryPsm,
+            pathOverrides
+          });
+          const candBlocks = remapOcrBlocks(candRes.blocks, prep, sourceW, sourceH);
+          const candCls = classifyOcrResult(
+            { ...candRes, blocks: candBlocks },
+            { imageQuality: prep.quality || null }
+          );
+          const candScore = scoreCandidate(candRes, candCls);
+          if (candScore > bestScore + 2.5) {
+            engineResult = candRes;
+            mappedBlocks = candBlocks;
+            classified = candCls;
+            bestScore = candScore;
+            pg.preprocessedImage.operations.push(`selected_candidate:${cand.label}`);
+          }
+        }
+      }
+
+      const words = extractWordsFromBlocks(mappedBlocks);
 
       const unmodifiedRawText = String(engineResult.rawText ?? engineResult.text ?? '');
       const processedText = formatImageOcrText(classified.displayText);
@@ -604,7 +646,11 @@ export class CameraSessionService {
       pg.ocrDurationMs = engineResult.durationMs ?? null;
       pg.ocrError = null;
 
-      if (classified.classification === OCR_RESULT_CLASSIFICATION.NO_TEXT_DETECTED || processedText.length === 0) {
+      if (
+        classified.classification === OCR_RESULT_CLASSIFICATION.NO_TEXT_DETECTED ||
+        classified.classification === OCR_RESULT_CLASSIFICATION.IMAGE_QUALITY_INSUFFICIENT ||
+        processedText.length === 0
+      ) {
         pg.ocrStatus = CAMERA_OCR_STATUS.NO_TEXT;
         if (pg.warnings.length === 0) {
           pg.warnings.push('Không phát hiện văn bản có ý nghĩa trong ảnh chụp.');

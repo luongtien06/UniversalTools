@@ -234,6 +234,7 @@
         "classPartial": "Partial recognition (some uncertain regions)",
         "classLowConfidence": "Low confidence — please review",
         "classNoText": "No meaningful text detected",
+        "classQualityInsufficient": "Insufficient image quality for reliable OCR",
         "tabCamera": "Camera Scan (F4)"
       },
       "image": {

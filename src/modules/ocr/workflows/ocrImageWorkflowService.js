@@ -201,16 +201,36 @@ export class OcrImageWorkflowService {
       }
 
       // Selective non-destructive preprocessing (never mutates targetFile)
+      const tStart = Date.now();
       const prep = options.preprocess === false
-        ? { workerInput: targetFile, preprocessed: false, originalWidth: meta.width, originalHeight: meta.height, scale: 1, pad: 0, operations: [] }
+        ? {
+            workerInput: targetFile,
+            preprocessed: false,
+            originalWidth: meta.width,
+            originalHeight: meta.height,
+            outputWidth: meta.width,
+            outputHeight: meta.height,
+            scale: 1,
+            pad: 0,
+            appliedDeskewDeg: 0,
+            recommendedPsm: 3,
+            operations: [],
+            quality: null,
+            candidates: [],
+            decodeMs: 0,
+            preprocessMs: 0
+          }
         : await preprocessImageForOcr(targetFile);
 
       if (runToken !== this.workflowRunToken) {
         throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale run cancelled during preprocessing');
       }
 
-      const engineResult = await this.engine.recognize(prep.workerInput, {
+      const tOcr0 = Date.now();
+      const primaryPsm = options.pageSegMode ?? prep.recommendedPsm ?? 3;
+      let engineResult = await this.engine.recognize(prep.workerInput, {
         languages: langArray,
+        pageSegMode: primaryPsm,
         pathOverrides: options.pathOverrides,
         onTaskCreated: (taskInfo) => {
           if (runToken !== this.workflowRunToken) return;
@@ -255,12 +275,63 @@ export class OcrImageWorkflowService {
         }));
       };
 
-      const mappedBlocks = remapBlocks(engineResult.blocks);
-      const classified = classifyOcrResult({
-        ...engineResult,
-        blocks: mappedBlocks
-      });
+      let mappedBlocks = remapBlocks(engineResult.blocks);
+      let classified = classifyOcrResult(
+        { ...engineResult, blocks: mappedBlocks },
+        { imageQuality: prep.quality }
+      );
+      const appliedOperations = Array.isArray(prep.operations) ? [...prep.operations] : [];
+      let selectedPsm = primaryPsm;
 
+      // Controlled candidate evaluation for difficult images (Gate C8, max 2 fallback passes)
+      const shouldTryCandidates =
+        options.evaluateCandidates !== false &&
+        Array.isArray(prep.candidates) &&
+        prep.candidates.length > 0 &&
+        (classified.classification !== OCR_RESULT_CLASSIFICATION.OCR_SUCCESS || Number(engineResult.confidence || 0) < 82);
+
+      if (shouldTryCandidates) {
+        const scoreCandidate = (res, cls) => {
+          const st = cls.stats || {};
+          const conf = Number(res.confidence || 0);
+          const coh = Number(st.coherentWordRatio || 0);
+          const words = Number(st.coherentWordCount || 0);
+          const noise = Number(st.singleCharNoiseRatio || 0);
+          return conf * 0.55 + coh * 35 + Math.min(25, words * 0.6) - noise * 25;
+        };
+        let bestScore = scoreCandidate(engineResult, classified);
+
+        for (const cand of prep.candidates.slice(0, 2)) {
+          if (runToken !== this.workflowRunToken) {
+            throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale run cancelled during candidate evaluation');
+          }
+          const candPsm = cand.psm ?? primaryPsm;
+          const candRes = await this.engine.recognize(cand.workerInput, {
+            languages: langArray,
+            pageSegMode: candPsm,
+            pathOverrides: options.pathOverrides
+          });
+          if (runToken !== this.workflowRunToken) {
+            throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Stale candidate result suppressed');
+          }
+          const candBlocks = remapBlocks(candRes.blocks);
+          const candCls = classifyOcrResult(
+            { ...candRes, blocks: candBlocks },
+            { imageQuality: prep.quality }
+          );
+          const candScore = scoreCandidate(candRes, candCls);
+          if (candScore > bestScore + 2.5) {
+            engineResult = candRes;
+            mappedBlocks = candBlocks;
+            classified = candCls;
+            bestScore = candScore;
+            selectedPsm = candPsm;
+            appliedOperations.push(`selected_candidate:${cand.label}`);
+          }
+        }
+      }
+
+      const ocrMs = Date.now() - tOcr0;
       const formattedText = formatImageOcrText(classified.displayText);
       const unmodifiedRawText = String(engineResult.rawText ?? engineResult.text ?? '');
       const warnings = [...classified.warnings];
@@ -280,13 +351,24 @@ export class OcrImageWorkflowService {
         isReliable: classified.isReliable,
         hasUncertainText: classified.hasUncertainText,
         qualityStats: classified.stats,
+        imageQuality: prep.quality || null,
         blocks: mappedBlocks,
         imageDimensions: { width: meta.width, height: meta.height },
         preprocessing: {
           applied: prep.preprocessed,
-          operations: prep.operations,
+          operations: appliedOperations,
           scale: prep.scale,
-          pad: prep.pad
+          pad: prep.pad,
+          appliedDeskewDeg: prep.appliedDeskewDeg || 0,
+          outputWidth: prep.outputWidth || meta.width,
+          outputHeight: prep.outputHeight || meta.height,
+          pageSegMode: selectedPsm
+        },
+        timings: {
+          decodeMs: prep.decodeMs || 0,
+          preprocessMs: prep.preprocessMs || 0,
+          ocrMs,
+          totalMs: Date.now() - tStart
         },
         confidence: engineResult.confidence,
         durationMs: engineResult.durationMs,

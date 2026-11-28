@@ -234,6 +234,7 @@
         "classPartial": "Nhận diện một phần (có vùng chưa chắc chắn)",
         "classLowConfidence": "Độ tin cậy thấp — cần kiểm tra lại",
         "classNoText": "Không phát hiện văn bản có ý nghĩa",
+        "classQualityInsufficient": "Chất lượng ảnh chưa đủ để nhận diện",
         "tabCamera": "Quét Camera (F4)"
       },
       "image": {

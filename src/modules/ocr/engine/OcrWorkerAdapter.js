@@ -56,6 +56,7 @@ export class OcrWorkerAdapter {
     this.maxWorkers = 1; // Strictly 1 worker enforced regardless of WorkerManager desktop heuristics
     this.workerCreationCount = 0;
     this.lastWorkerOptions = null;
+    this.lastEffectiveParams = null;
     this._hasCustomParams = false;
   }
 
@@ -152,6 +153,7 @@ export class OcrWorkerAdapter {
           throw new OcrError(OCR_ERROR_CODES.OCR_TASK_CANCELLED, 'Cancelled during language reconfiguration');
         }
         this.loadedLangs = langArray;
+        this._hasCustomParams = false;
         this.status = 'ready';
         return { reused: true, reinitialized: true, languages: [...this.loadedLangs] };
       }
@@ -216,34 +218,22 @@ export class OcrWorkerAdapter {
     this.activeProgressCallback = onProgress;
 
     try {
-      // Apply baseline DPI + standard interword spacing (0 prevents turning centered/box gaps into excessive spaces)
+      // Explicitly set all OCR parameters on every job to guarantee zero worker state leakage
+      // across repeated jobs, language switches, or different page segmentation modes (WP-OCR-RM-03 Gate D4).
       const params = {
         user_defined_dpi: String(options.userDefinedDpi || 300),
-        preserve_interword_spaces: options.preserveInterwordSpaces ? '1' : '0'
+        preserve_interword_spaces: options.preserveInterwordSpaces ? '1' : '0',
+        tessedit_pageseg_mode: options.pageSegMode !== undefined ? String(options.pageSegMode) : '3',
+        tessedit_char_whitelist: options.whitelist !== undefined ? String(options.whitelist) : '',
+        tessedit_char_blacklist: options.blacklist !== undefined ? String(options.blacklist) : ''
       };
-      if (options.pageSegMode !== undefined) {
-        params.tessedit_pageseg_mode = String(options.pageSegMode);
-        this._hasCustomParams = true;
-      } else if (this._hasCustomParams) {
-        params.tessedit_pageseg_mode = '3';
-      }
-      if (options.whitelist !== undefined) {
-        params.tessedit_char_whitelist = String(options.whitelist);
-        this._hasCustomParams = true;
-      } else if (this._hasCustomParams) {
-        params.tessedit_char_whitelist = '';
-      }
-      if (options.blacklist !== undefined) {
-        params.tessedit_char_blacklist = String(options.blacklist);
-        this._hasCustomParams = true;
-      } else if (this._hasCustomParams) {
-        params.tessedit_char_blacklist = '';
-      }
+      this._hasCustomParams =
+        options.pageSegMode !== undefined ||
+        options.whitelist !== undefined ||
+        options.blacklist !== undefined;
+      this.lastEffectiveParams = { ...params, languages: this.loadedLangs ? [...this.loadedLangs] : [] };
       if (typeof this.worker.setParameters === 'function') {
         await this.worker.setParameters(params);
-        if (options.pageSegMode === undefined && options.whitelist === undefined && options.blacklist === undefined) {
-          this._hasCustomParams = false;
-        }
       }
 
       const recognizeOpts = {};
@@ -283,6 +273,7 @@ export class OcrWorkerAdapter {
     const w = this.worker;
     this.worker = null;
     this.loadedLangs = null;
+    this._hasCustomParams = false;
     this.status = 'terminated';
 
     if (w && typeof w.terminate === 'function') {
