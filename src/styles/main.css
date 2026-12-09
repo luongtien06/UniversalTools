@@ -1391,3 +1391,109 @@ body {
     font-size: 0.62rem;
   }
 }
+
+/* ================= Excel Conversion Studio (Gate D — F3) ================= */
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  margin-bottom: 0.75rem;
+}
+
+.sheet-selector-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.sheet-selector-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.sheet-selector-item.sheet-empty {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.excel-preview-section {
+  margin: 1rem 0;
+}
+
+.excel-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.input-compact {
+  width: auto;
+  min-width: 180px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.86rem;
+}
+
+.excel-preview-table-wrap {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.excel-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.excel-preview-table th,
+.excel-preview-table td {
+  border: 1px solid var(--border-color);
+  padding: 0.35rem 0.55rem;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.excel-preview-table th {
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+
+/* ================= Focused 4-Card Conversion Badges (Consolidation Phase 1) ================= */
+.function-card-badge {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.function-card-hint {
+  font-size: 0.82rem;
+  color: var(--text-muted, var(--text-secondary));
+  margin: 0.25rem 0 0.75rem;
+}

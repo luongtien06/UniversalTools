@@ -5,19 +5,18 @@
 import { t } from '../i18n/index.js';
 
 export const SIDEBAR_ROUTES = Object.freeze([
-  { id: 'dashboard', labelKey: 'nav.dashboard', icon: '📊' },
   { id: 'pdf', labelKey: 'nav.pdf', icon: '📄' },
   { id: 'document', labelKey: 'nav.document', icon: '📝' },
-  { id: 'ocr', labelKey: 'nav.ocr', icon: '🔍' },
-  { id: 'workspace', labelKey: 'nav.workspace', icon: '💼' }
+  { id: 'excel-to-word', labelKey: 'nav.excelToWord', icon: '📗' },
+  { id: 'excel-to-pdf', labelKey: 'nav.excelToPdf', icon: '📕' }
 ]);
 
 export function renderSidebar(activeRoute = 'dashboard') {
-  const normalizedActive = activeRoute === 'settings' ? 'workspace' : activeRoute;
+  const normalizedActive = activeRoute;
 
   return `
     <aside class="sidebar" aria-label="${t('nav.sidebarLabel')}">
-      <div class="sidebar-header">
+      <a class="sidebar-header" href="#/dashboard" style="text-decoration:none;color:inherit;">
         <div class="sidebar-logo" aria-hidden="true">
           <svg viewBox="0 0 512 512" width="28" height="28">
             <rect width="512" height="512" rx="128" fill="#6366f1" />
@@ -25,7 +24,7 @@ export function renderSidebar(activeRoute = 'dashboard') {
           </svg>
         </div>
         <span class="sidebar-title">${t('header.brandTitle')}</span>
-      </div>
+      </a>
       <nav aria-label="${t('nav.sidebarLabel')}" class="sidebar-nav">
         <ul class="nav-links">
           ${SIDEBAR_ROUTES.map((r) => {

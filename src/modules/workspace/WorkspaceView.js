@@ -11,7 +11,6 @@ import { taskManager } from '../../core/TaskManager.js';
 import { workerManager } from '../../core/WorkerManager.js';
 import { storageManager } from '../../core/StorageManager.js';
 import { settingsManager } from '../../core/SettingsManager.js';
-import { resourceManager, ENGINE_CATALOG } from '../../core/ResourceManager.js';
 import { downloadManager } from '../../core/DownloadManager.js';
 import { mobileExportManager } from '../../shared/export/mobileExportManager.js';
 import { showToast } from '../../components/Toast.js';
@@ -38,7 +37,6 @@ export async function renderWorkspace() {
   const tasks = taskManager.getAllTasks();
   const history = await storageManager.getTaskHistory(10);
   const estimate = await storageManager.getStorageEstimate();
-  const cachedEngines = resourceManager.getCachedResourcesList();
   const currentTheme = settingsManager.get('theme');
   const currentLang = settingsManager.get('language');
   const quotaDisplay = estimate.quotaMB !== 'N/A'
@@ -177,31 +175,6 @@ export async function renderWorkspace() {
               </table>
             </div>
           `}
-        </div>
-
-        <!-- Engine Resources -->
-        <div class="card card-flat">
-          <div class="card-header-row">
-            <h3 class="card-heading">${t('workspace.resourceTitle')}</h3>
-            <button type="button" class="btn btn-tertiary btn-sm" id="btn-clear-engine-cache">${t('workspace.clearEngineCache')}</button>
-          </div>
-          <p class="card-subdesc">${t('workspace.engineCacheDesc')}</p>
-          <div class="resource-grid">
-            ${Object.values(ENGINE_CATALOG).map((eng) => {
-              const isCached = cachedEngines.some((c) => c.id === eng.id);
-              return `
-                <div class="resource-item">
-                  <div class="resource-item-top">
-                    <span class="resource-name">${escapeHtml(eng.name)}</span>
-                    <span class="status-badge ${isCached ? 'badge-success' : 'badge-neutral'}">
-                      ${isCached ? t('workspace.engineCached') : t('workspace.engineNotLoaded')}
-                    </span>
-                  </div>
-                  <div class="muted-caption">${t('workspace.engineSize', { size: eng.sizeDisplay })}</div>
-                </div>
-              `;
-            }).join('')}
-          </div>
         </div>
 
         <!-- Task History -->
@@ -454,13 +427,6 @@ export function bindWorkspaceEvents() {
   document.getElementById('btn-clear-history')?.addEventListener('click', async () => {
     await storageManager.clearTaskHistory();
     showToast(t('workspace.toastHistoryCleared'), 'info');
-    window.dispatchEvent(new CustomEvent('app:render'));
-  }, { signal });
-
-  // Clear engine cache button
-  document.getElementById('btn-clear-engine-cache')?.addEventListener('click', async () => {
-    await resourceManager.clearEngineCache();
-    showToast(t('workspace.toastEngineCacheCleared'), 'info');
     window.dispatchEvent(new CustomEvent('app:render'));
   }, { signal });
 

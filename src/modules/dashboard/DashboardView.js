@@ -1,7 +1,10 @@
 /**
- * Universal Tools - Minimal Dashboard View (WP-UI-02 Gate B)
- * Displays only the concise application introduction and the four primary
- * document-processing functions (F1–F4).
+ * Universal Tools - Focused Document Conversion Homepage (WP-UT-PRODUCT-CONSOLIDATION-RM-01)
+ * Exposes exactly four browser-only document conversion functions:
+ *  F1: PDF -> Word (.docx)
+ *  F2: Word (.docx) -> PDF
+ *  F3: Excel (.xlsx) -> Word (.docx)
+ *  F4: Excel (.xlsx) -> PDF
  */
 
 import { t } from '../../i18n/index.js';
@@ -9,31 +12,39 @@ import { t } from '../../i18n/index.js';
 export const DASHBOARD_PRIMARY_FUNCTIONS = Object.freeze([
   {
     id: 'f1',
-    href: '#/pdf?tool=to-word',
+    href: '#/pdf',
     icon: '📄',
+    formatBadge: '.PDF → .DOCX',
     titleKey: 'dashboard.functions.f1Title',
-    descKey: 'dashboard.functions.f1Desc'
+    descKey: 'dashboard.functions.f1Desc',
+    selectHintKey: 'dashboard.functions.f1Hint'
   },
   {
     id: 'f2',
     href: '#/document',
     icon: '📝',
+    formatBadge: '.DOCX → .PDF',
     titleKey: 'dashboard.functions.f2Title',
-    descKey: 'dashboard.functions.f2Desc'
+    descKey: 'dashboard.functions.f2Desc',
+    selectHintKey: 'dashboard.functions.f2Hint'
   },
   {
     id: 'f3',
-    href: '#/pdf?tool=to-excel',
-    icon: '📊',
+    href: '#/excel-to-word',
+    icon: '📗',
+    formatBadge: '.XLSX → .DOCX',
     titleKey: 'dashboard.functions.f3Title',
-    descKey: 'dashboard.functions.f3Desc'
+    descKey: 'dashboard.functions.f3Desc',
+    selectHintKey: 'dashboard.functions.f3Hint'
   },
   {
     id: 'f4',
-    href: '#/ocr?tab=camera',
-    icon: '📷',
+    href: '#/excel-to-pdf',
+    icon: '📕',
+    formatBadge: '.XLSX → .PDF',
     titleKey: 'dashboard.functions.f4Title',
-    descKey: 'dashboard.functions.f4Desc'
+    descKey: 'dashboard.functions.f4Desc',
+    selectHintKey: 'dashboard.functions.f4Hint'
   }
 ]);
 
@@ -60,8 +71,10 @@ export async function renderDashboard() {
               <div class="function-card-head">
                 <span class="function-card-icon" aria-hidden="true">${fn.icon}</span>
                 <h2 class="function-card-title">${t(fn.titleKey)}</h2>
+                <span class="function-card-badge">${fn.formatBadge}</span>
               </div>
               <p class="function-card-desc">${t(fn.descKey)}</p>
+              <p class="function-card-hint">${t(fn.selectHintKey)}</p>
               <span class="function-card-cta">
                 ${t('dashboard.openAction')} <span aria-hidden="true">→</span>
               </span>

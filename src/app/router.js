@@ -5,7 +5,8 @@
  */
 
 export const ROUTE_ALIASES = Object.freeze({
-  settings: { target: 'workspace', focusSection: 'workspace-preferences' }
+  'pdf-to-word': { target: 'pdf', focusSection: null },
+  'word-to-pdf': { target: 'document', focusSection: null }
 });
 
 export class Router {

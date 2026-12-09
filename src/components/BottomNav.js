@@ -7,15 +7,14 @@
 import { t } from '../i18n/index.js';
 
 export const MOBILE_NAV_ROUTES = Object.freeze([
-  { id: 'dashboard', labelKey: 'nav.short.dashboard', icon: '📊' },
   { id: 'pdf', labelKey: 'nav.short.pdf', icon: '📄' },
   { id: 'document', labelKey: 'nav.short.document', icon: '📝' },
-  { id: 'ocr', labelKey: 'nav.short.ocr', icon: '🔍' },
-  { id: 'workspace', labelKey: 'nav.short.workspace', icon: '💼' }
+  { id: 'excel-to-word', labelKey: 'nav.short.excelToWord', icon: '📗' },
+  { id: 'excel-to-pdf', labelKey: 'nav.short.excelToPdf', icon: '📕' }
 ]);
 
 export function renderBottomNav(activeRoute = 'dashboard') {
-  const normalizedActive = activeRoute === 'settings' ? 'workspace' : activeRoute;
+  const normalizedActive = activeRoute;
 
   return `
     <nav class="bottom-nav" aria-label="${t('nav.mobileNavLabel')}">

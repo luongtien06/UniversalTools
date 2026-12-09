@@ -10,9 +10,9 @@ import { renderBottomNav } from '../components/BottomNav.js';
 
 import { renderDashboard, bindDashboardEvents } from '../modules/dashboard/DashboardView.js';
 import { renderPdfView, bindPdfEvents } from '../modules/pdf/PdfView.js';
-import { renderOcrView, bindOcrEvents, unmountOcrView } from '../modules/ocr/OcrView.js';
 import { renderDocumentView, bindDocumentEvents, unmountDocumentView } from '../modules/document/DocumentView.js';
-import { renderWorkspace, bindWorkspaceEvents } from '../modules/workspace/WorkspaceView.js';
+import { renderExcelToWordView, bindExcelToWordEvents, unmountExcelToWordView } from '../modules/excel/ExcelToWordView.js';
+import { renderExcelToPdfView, bindExcelToPdfEvents, unmountExcelToPdfView } from '../modules/excel/ExcelToPdfView.js';
 
 export class App {
   constructor(options = {}) {
@@ -24,9 +24,9 @@ export class App {
     this.routes = options.routes || {
       dashboard: { render: renderDashboard, bind: bindDashboardEvents },
       pdf: { render: renderPdfView, bind: bindPdfEvents },
-      ocr: { render: renderOcrView, bind: bindOcrEvents, unmount: unmountOcrView },
       document: { render: renderDocumentView, bind: bindDocumentEvents, unmount: unmountDocumentView },
-      workspace: { render: renderWorkspace, bind: bindWorkspaceEvents }
+      'excel-to-word': { render: renderExcelToWordView, bind: bindExcelToWordEvents, unmount: unmountExcelToWordView },
+      'excel-to-pdf': { render: renderExcelToPdfView, bind: bindExcelToPdfEvents, unmount: unmountExcelToPdfView }
     };
   }
 
